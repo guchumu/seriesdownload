@@ -111,19 +111,19 @@ class DashDrmPlugin(BasePlugin):
             from .. import prime as prime_mod
 
             try:
-                titulo, caps = prime_mod.catalog_from_page(url)
+                cat = prime_mod.catalog_from_page(url)
             except prime_mod.PrimeError as exc:
                 raise PluginError(str(exc)) from exc
-            if not caps:
+            if not cat.episodes:
                 raise PluginError("La ficha de Prime no ha devuelto capitulos.")
             episodios = [
                 EpisodeInfo(season=c.season, number=c.number, title=c.title,
                             url="", external_id=c.entity_id)
-                for c in caps
+                for c in cat.episodes
             ]
-            ident = "prime:" + hashlib.sha1(titulo.encode()).hexdigest()[:16]
+            ident = "prime:" + (cat.page_id or hashlib.sha1(cat.title.encode()).hexdigest()[:16])
             return SeriesInfo(
-                external_id=ident, title=titulo, url=url,
+                external_id=ident, title=cat.title, url=url,
                 description=f"Catálogo Prime ({len(episodios)} capítulos). "
                             "Cada capítulo necesita su captura de reproducción.",
                 episodes=episodios,

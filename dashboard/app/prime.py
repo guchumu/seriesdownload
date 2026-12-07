@@ -40,6 +40,13 @@ class PrimeError(Exception):
 
 
 @dataclass
+class PrimeCatalog:
+    title: str
+    page_id: str
+    episodes: list["PrimeEpisode"]
+
+
+@dataclass
 class PrimeEpisode:
     season: int
     number: int
@@ -200,16 +207,28 @@ def _hydration(data: dict) -> dict:
         return {}
 
 
+def page_key(text: str) -> str:
+    """Acepta un gti completo o el ID corto de /detail/ (0NGJWN4I3V9O8AY50RRY31MQV4)."""
+    gti = gti_from(text)
+    if gti:
+        return gti
+    m = re.search(r"/(?:detail|storefront|region|watch|gp/video/detail)/([A-Za-z0-9]{8,})", text)
+    if m:
+        return m.group(1)
+    m = re.search(r"\b([A-Z0-9]{12,})\b", text)
+    return m.group(1) if m else ""
+
+
 def catalog_from_page(gti_or_url: str, timeout: float = 30.0,
-                      langs: str = "es-ES,es;q=0.9") -> tuple[str, list[PrimeEpisode]]:
+                      langs: str = "es-ES,es;q=0.9") -> PrimeCatalog:
     """Lista los capítulos de la temporada de un gti leyendo la página pública.
 
     No necesita cookies: Prime publica la ficha con los episodios embebidos.
     Devuelve (titulo_serie, capitulos) con el gti de cada capítulo.
     """
-    gti = gti_from(gti_or_url)
+    gti = page_key(gti_or_url)
     if not gti:
-        raise PrimeError("No encuentro un identificador amzn1.dv.gti en esa URL.")
+        raise PrimeError("No encuentro un identificador de Prime en esa URL.")
 
     url = PAGE.format(gti=gti)
     headers = {"User-Agent": UA, "Accept-Language": langs,
@@ -269,8 +288,12 @@ def catalog_from_page(gti_or_url: str, timeout: float = 30.0,
     if not series:
         series = _series_from_state(estado) or "Prime"
 
+    pagina = (estado.get("pageTitleId") or "").strip()
+    if not pagina:
+        pagina = next((k for k, n in nodos.items() if n.get("titleType") == "season"), gti)
+
     capitulos.sort(key=lambda e: (e.season, e.number))
-    return series, capitulos
+    return PrimeCatalog(title=series, page_id=pagina or gti, episodes=capitulos)
 
 
 def _series_from_state(estado: dict) -> str:

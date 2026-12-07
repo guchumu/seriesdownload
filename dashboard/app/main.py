@@ -352,11 +352,12 @@ async def prime_catalog(key: str, request: Request):
         return back("/settings", err="Pega la URL de la ficha de Prime.")
 
     try:
-        titulo, caps = await asyncio.to_thread(prime.catalog_from_page, blob)
+        cat = await asyncio.to_thread(prime.catalog_from_page, blob)
     except prime.PrimeError as exc:
         return back("/settings", err=str(exc)[:220])
 
-    ident = "prime:" + __import__("hashlib").sha1(titulo.encode()).hexdigest()[:16]
+    titulo, caps = cat.title, cat.episodes
+    ident = "prime:" + cat.page_id
     existing = db.one("SELECT id FROM series WHERE platform_key=? AND external_id=?", (key, ident))
     if existing:
         sid = existing["id"]
