@@ -8,7 +8,8 @@ from pathlib import Path
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, File, Request, UploadFile
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse,
+                               RedirectResponse)
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -621,6 +622,17 @@ async def debug_report_view(request: Request, name: str):
     except FileNotFoundError:
         return back("/debug", err="Ese informe no existe.")
     return render(request, "debug_report.html", fichero=name, contenido=contenido)
+
+
+@app.get("/debug/raw/{name}")
+async def debug_raw(name: str):
+    """Devuelve el informe tal cual (imágenes incluidas)."""
+    from fastapi import HTTPException
+
+    ruta = applog.reports_dir() / name
+    if not ruta.is_file() or ruta.parent != applog.reports_dir():
+        raise HTTPException(status_code=404, detail="No existe")
+    return FileResponse(ruta)
 
 
 @app.get("/api/debug")
