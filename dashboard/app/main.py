@@ -16,6 +16,7 @@ from . import cookies as cookies_mod
 from . import curlparse
 from . import harparse
 from . import prime
+from . import router
 from . import db, notify, plugins, scheduler, service
 from .downloader import downloader
 
@@ -115,6 +116,31 @@ async def add_page(request: Request, prefill: str = "", platform: str = ""):
         prefill=prefill,
         prefill_platform=platform,
     )
+
+
+@app.post("/add/auto")
+async def add_auto(request: Request):
+    form = await request.form()
+    url = (form.get("url") or "").strip()
+    if not url:
+        return back("/add", err="Pega un enlace.")
+
+    destino = router.detect(url)
+    if destino.aviso:
+        return back("/add", err=f"{destino.aviso} Puedes seguir la serie con la "
+                                f"búsqueda de TVmaze de abajo.")
+    if not destino.platform:
+        return back("/add", err=f"No reconozco ese enlace ({destino.motivo}). "
+                                f"Pega la ficha de la serie o el manifiesto .mpd.")
+    try:
+        res = await service.add_series(destino.platform, url)
+    except plugins.PluginError as exc:
+        return back("/add", err=str(exc)[:300])
+    except Exception as exc:  # noqa: BLE001
+        return back("/add", err=f"Error inesperado: {exc}"[:300])
+    return back(f"/series/{res['series_id']}",
+                msg=f"Detectado {destino.platform} ({destino.motivo}): "
+                    f"{res['new']} capitulos nuevos.")
 
 
 @app.post("/add")

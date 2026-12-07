@@ -3,6 +3,17 @@
 {% block content %}
 <h1>Añadir serie</h1>
 
+<div class="card" style="margin-bottom:1rem">
+  <h2>Pega el enlace y listo</h2>
+  <form method="post" action="/add/auto" class="row">
+    <input type="text" name="url" style="flex:1;min-width:260px"
+           placeholder="https://www.primevideo.com/detail/… · Netflix · Atresplayer · RTVE · .mpd"
+           value="{{ prefill or '' }}">
+    <button class="primary">Detectar y añadir</button>
+  </form>
+  <p class="hint">El panel reconoce la plataforma por el dominio. Prime lista temporada y capítulos; el resto, según su soporte.</p>
+</div>
+
 <div class="grid c2">
   <div class="card">
     <h2>Por URL de la plataforma</h2>

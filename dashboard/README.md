@@ -209,6 +209,19 @@ Plataformas DRM incluidas, cada una con su configuración independiente:
 - *Disney+ (DASH con DRM)*
 - *DRM genérico (DASH)* para cualquier otra que exponga MPD + licencia
 
+### Alta automática: pega el enlace
+
+*Añadir* tiene un campo único: pegas cualquier enlace y el panel detecta la
+plataforma por el dominio (`app/router.py`).
+
+| Enlace | Qué hace |
+|---|---|
+| `primevideo.com/detail/…` o su ID corto | catálogo completo de la temporada |
+| `.mpd` o pistas `.mp4` | descarga DRM genérica |
+| `atresplayer.com`, `rtve.es`, `mitele.es` | plugins existentes |
+| `netflix.com` | aviso: MSL aún no soportado |
+| Disney+, Max, Filmin, Movistar, SkyShowtime | aviso: pendientes |
+
 ### Catálogo automático de Prime
 
 Pega en *Añadir* la URL de la ficha (`https://www.primevideo.com/detail/amzn1.dv.gti…`)
