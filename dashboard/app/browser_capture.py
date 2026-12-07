@@ -319,11 +319,6 @@ def _json_de_captura(url: str, cookies: str, segundos: float = 12.0) -> list[str
                     cuerpos.append(texto[:1_500_000])
 
             pagina.on("response", lambda r: asyncio.ensure_future(guardar(r)))
-
-        def _nueva_pestana(nueva) -> None:
-            nueva.on("response", lambda r: asyncio.ensure_future(guardar(r)))
-
-        contexto.on("page", _nueva_pestana)
             try:
                 await pagina.goto(url, wait_until="domcontentloaded", timeout=60_000)
             except Exception:  # noqa: BLE001
