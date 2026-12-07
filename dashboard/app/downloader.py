@@ -278,6 +278,16 @@ class Downloader:
                 return path
         return None
 
+    @staticmethod
+    def _save_platform_cfg(platform: dict, cambios: dict) -> None:
+        """Guarda cambios sueltos en la config de la plataforma."""
+        if not cambios:
+            return
+        actual = db.platform_config(platform)
+        actual.update(cambios)
+        db.x("UPDATE platforms SET config=? WHERE key=?",
+             (json.dumps(actual), platform["key"]))
+
     def _ensure_prime_device(self, platform: dict, cfg: dict) -> dict:
         """Prime necesita un deviceID estable; si no hay, se genera y se guarda.
 
@@ -335,8 +345,35 @@ class Downloader:
         outdir.mkdir(parents=True, exist_ok=True)
         final = outdir / f"{base}.mp4"
 
-        # Capítulo del catálogo de Prime: se piden pistas y licencia ahora.
+        # Capítulo capturado con navegador (Disney+, Max...): se abre, se da al
+        # play y se toman manifiesto y licencia de las peticiones reales.
         cfg = self._drm_config(platform)
+        if (mpd_url or "").startswith("capture://"):
+            from . import browser_capture
+
+            pagina = mpd_url[len("capture://"):]
+            self._push(job_id, "Abriendo el reproductor para capturar manifiesto y licencia...")
+            try:
+                cap = await asyncio.to_thread(browser_capture.capturar, pagina, cfg["cookies"])
+            except browser_capture.CaptureError as exc:
+                self._fail(job_id, ep_id, str(exc))
+                return
+            if not cap.manifest:
+                self._fail(job_id, ep_id, "Se capturó la licencia pero no el manifiesto.")
+                return
+            mpd_url = cap.manifest
+            if cap.license:
+                cfg["license_url"] = cap.license
+                self._save_platform_cfg(platform, {"license_url": cap.license})
+            if cap.license_headers:
+                cfg["headers"] = {**cfg.get("headers", {}), **cap.license_headers}
+                self._save_platform_cfg(platform, {"headers": cfg["headers"]})
+            self._push(job_id, f"Capturado: {mpd_url[:60]}...")
+
+        if not cfg["license_url"] and not mpd_url.startswith(("prime://", "capture://")):
+            pass
+
+        # Capítulo del catálogo de Prime: se piden pistas y licencia ahora.
         if (mpd_url or "").startswith("prime://"):
             from . import prime as prime_mod
 
@@ -346,8 +383,27 @@ class Downloader:
             self._push(job_id, "Pidiendo la reproduccion a Prime...")
             try:
                 pb = await asyncio.to_thread(prime_mod.playback, gti, cfg, cfg["cookies"])
-            except prime_mod.PrimeError as exc:
-                self._fail(job_id, ep_id, str(exc))
+            except prime_mod.PrimeError as exc_playback:
+                # Amazon rechaza la API segun la cuenta: se intenta con navegador.
+                from . import browser_capture
+
+                pagina = f"https://www.primevideo.com/detail/{gti}"
+                self._push(job_id, "La API de Prime falló; probando captura con navegador...")
+                try:
+                    capt = await asyncio.to_thread(browser_capture.capturar, pagina,
+                                                   cfg["cookies"])
+                except browser_capture.CaptureError:
+                    self._fail(job_id, ep_id, str(exc_playback))
+                    return
+                if not capt.manifest:
+                    self._fail(job_id, ep_id, str(exc_playback))
+                    return
+                if capt.license:
+                    self._save_platform_cfg(platform, {"license_url": capt.license})
+                if capt.license_headers:
+                    self._save_platform_cfg(platform, {"headers": capt.license_headers})
+                await self._run_drm(job, series, episode, platform, capt.manifest,
+                                    outdir, base)
                 return
             if pb.license_url:
                 cfg["license_url"] = pb.license_url

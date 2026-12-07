@@ -118,6 +118,31 @@ class DashDrmPlugin(BasePlugin):
         low = clean.lower()
         es_cdn = any(c in low for c in CDN)
 
+        # Disney+ / Max: el catalogo se captura con el navegador.
+        if not es_cdn and any(h in low for h in ("disneyplus.com", "max.com", "hbomax.com")):
+            from .. import browser_capture
+
+            try:
+                titulo, caps, poster = browser_capture.catalog(url)
+            except browser_capture.CaptureError as exc:
+                raise PluginError(str(exc)) from exc
+            if not caps:
+                raise PluginError(
+                    "No se han reconocido capítulos en esa ficha. "
+                    "Abre la serie en el panel de debug y revisa el informe 'captura'."
+                )
+            episodios = [
+                EpisodeInfo(season=c["season"], number=c["number"],
+                            title=c["title"], url="capture://" + url,
+                            external_id=str(c["id"]))
+                for c in caps
+            ]
+            ident = "cap:" + hashlib.sha1((titulo or url).encode()).hexdigest()[:16]
+            return SeriesInfo(external_id=ident, title=titulo or "Serie", url=url,
+                              poster=poster,
+                              description=f"Catálogo capturado ({len(episodios)} capítulos).",
+                              episodes=episodios)
+
         # Ficha de Prime: se lista el catalogo desde la pagina publica.
         if not es_cdn and "primevideo.com" in low:
             from .. import prime as prime_mod

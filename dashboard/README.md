@@ -280,6 +280,21 @@ El `deviceID` se guarda automáticamente al importar el cURL/HAR de la licencia
 con `PRIME_DEBUG=1` para guardar `/data/prime_playback.json` y poder ajustar el
 parser.
 
+### Automatización con navegador (Prime, Disney+, Max)
+
+Los reproductores generan manifiesto y licencia desde su JavaScript, con tokens
+que no salen en ninguna API fija. Para que no haya que copiar nada, el panel
+levanta un Chromium headless con tus cookies, abre el capítulo, pulsa play y se
+queda con lo que pide el reproductor (`app/browser_capture.py`).
+
+- **Prime**: si `GetPlaybackResources` responde `PRS.InvalidRequest`, se abre el
+  `detail` del capítulo y se capturan manifiesto y licencia.
+- **Disney+ / Max**: al añadir la serie se captura el JSON de la ficha para listar
+  capítulos; al descargar, se captura la reproducción.
+- Requiere `playwright` + Chromium (ya en el Dockerfile). La imagen crece ~400 MB.
+  Ajusta el tiempo de reproducción con `CAPTURE_PLAY_SECONDS` (por defecto 18 s).
+- Cada captura queda como informe en `/debug` (`captura`), útil para depurar.
+
 ### Varios audios y subtítulos en un solo fichero
 
 - `audio` y `subs` del perfil aceptan listas separadas por comas (`es,en`);
