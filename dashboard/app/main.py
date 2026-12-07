@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from . import applog
+from . import lab
 from . import cookies as cookies_mod
 from . import curlparse
 from . import harparse
@@ -22,7 +23,7 @@ from . import router
 from . import db, notify, plugins, scheduler, service
 from .downloader import downloader
 
-APP_VERSION = "2026-12-08.6"
+APP_VERSION = "2026-12-08.7"
 
 BASE = Path(__file__).resolve().parent
 
@@ -656,6 +657,83 @@ async def api_debug_post(request: Request):
         pass
     guardado = applog.save_report(nombre, datos)
     return JSONResponse({"ok": True, "name": guardado})
+
+
+# --------------------------------------------------------------------------
+# Laboratorio
+# --------------------------------------------------------------------------
+@app.get("/lab", response_class=HTMLResponse)
+async def lab_page(request: Request):
+    jobs = db.q(
+        "SELECT j.id, j.status, j.progress, substr(coalesce(j.error,''),1,200) AS error,"
+        " e.title AS episodio, e.file, e.size, s.title AS serie"
+        " FROM jobs j LEFT JOIN episodes e ON e.id=j.episode_id"
+        " LEFT JOIN series s ON s.id=e.series_id ORDER BY j.id DESC LIMIT 10")
+    return render(request, "lab.html", resultado=None, jobs=jobs,
+                  plataformas=db.q("SELECT * FROM platforms WHERE plugin='dashdrm' ORDER BY name"))
+
+
+@app.post("/lab/request", response_class=HTMLResponse)
+async def lab_request(request: Request):
+    form = await request.form()
+    try:
+        res = await asyncio.to_thread(
+            lab.peticion,
+            form.get("metodo") or "GET",
+            (form.get("url") or "").strip(),
+            form.get("cabeceras") or "",
+            form.get("cuerpo") or "",
+        )
+    except lab.LabError as exc:
+        res = lab.Resultado(ok=False, titulo="Petición", lineas=[{"k": "Error", "v": str(exc)}])
+    return render(request, "lab.html", resultado=res,
+                  plataformas=db.q("SELECT * FROM platforms WHERE plugin='dashdrm' ORDER BY name"),
+                  jobs=[])
+
+
+@app.post("/lab/captura", response_class=HTMLResponse)
+async def lab_captura(request: Request):
+    form = await request.form()
+    try:
+        res = await asyncio.to_thread(lab.captura, (form.get("url") or "").strip(),
+                                      form.get("cookies") or "")
+    except lab.LabError as exc:
+        res = lab.Resultado(ok=False, titulo="Captura", lineas=[{"k": "Error", "v": str(exc)}])
+    return render(request, "lab.html", resultado=res,
+                  plataformas=db.q("SELECT * FROM platforms WHERE plugin='dashdrm' ORDER BY name"),
+                  jobs=[])
+
+
+@app.post("/lab/catalogo", response_class=HTMLResponse)
+async def lab_catalogo(request: Request):
+    form = await request.form()
+    try:
+        res = await asyncio.to_thread(lab.catalogo, (form.get("url") or "").strip(),
+                                      form.get("cookies") or "")
+    except lab.LabError as exc:
+        res = lab.Resultado(ok=False, titulo="Catálogo", lineas=[{"k": "Error", "v": str(exc)}])
+    return render(request, "lab.html", resultado=res,
+                  plataformas=db.q("SELECT * FROM platforms WHERE plugin='dashdrm' ORDER BY name"),
+                  jobs=[])
+
+
+@app.post("/lab/descarga")
+async def lab_descarga(request: Request):
+    form = await request.form()
+    url = (form.get("url") or "").strip()
+    if not url:
+        return back("/lab", err="Pega una URL para probar la descarga.")
+    destino = router.detect(url)
+    if not destino.platform:
+        return back("/lab", err=f"No reconozco el enlace ({destino.motivo}).")
+    try:
+        res = await service.add_series(destino.platform, url)
+    except plugins.PluginError as exc:
+        return back("/lab", err=str(exc)[:250])
+    salida = service.enqueue_series(res["series_id"])
+    return back(f"/series/{res['series_id']}",
+                msg=f"Plataforma {destino.platform}: {res['new']} capítulos, "
+                    f"{salida} en cola. Mira la cola para el resultado.")
 
 
 @app.get("/health")

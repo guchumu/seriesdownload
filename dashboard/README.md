@@ -209,6 +209,20 @@ Plataformas DRM incluidas, cada una con su configuración independiente:
 - *Disney+ (DASH con DRM)*
 - *DRM genérico (DASH)* para cualquier otra que exponga MPD + licencia
 
+### Laboratorio (/lab)
+
+Página para probar sin tocar la biblioteca:
+
+- **Petición HTTP**: método, cabeceras (JSON) y cuerpo; devuelve estado, tipo,
+  tamaño y vista previa. Sirve para comprobar si una URL de licencia responde 200
+  con binario o si un manifiesto se puede bajar.
+- **Probar catálogo**: lista capítulos de una ficha (Prime por página pública,
+  Disney/Max por captura).
+- **Probar captura**: abre el reproductor con Chromium y enseña manifiesto,
+  licencia y número de peticiones.
+- **Probar descarga**: añade la serie y encola de verdad; debajo se ven los
+  últimos trabajos con archivo y tamaño para saber si descargó.
+
 ### Depuración (página /debug y API)
 
 - `GET /debug`: estado de las plataformas DRM (licencia/deviceID/certificado, con

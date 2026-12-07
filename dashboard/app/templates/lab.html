@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block title %}Laboratorio · SerieDash{% endblock %}
+{% block content %}
+<h1>Laboratorio</h1>
+<p class="hint">Prueba aquí sin tocar la biblioteca. Los errores no encolan nada salvo en «Probar descarga».</p>
+
+{% if resultado %}
+<div class="card" style="margin-bottom:1rem" id="resultado">
+  <h2>
+    {% if resultado.ok %}<span class="badge done">ok</span>{% else %}<span class="badge error">fallo</span>{% endif %}
+    {{ resultado.titulo }}
+  </h2>
+  <table>
+    <tbody>
+    {% for l in resultado.lineas %}
+      <tr><th style="width:180px">{{ l.k }}</th><td style="word-break:break-all">{{ l.v }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% if resultado.cuerpo %}
+    <pre class="debug-log" style="margin-top:.7rem">{{ resultado.cuerpo }}</pre>
+  {% endif %}
+</div>
+{% endif %}
+
+<div class="grid c2">
+  <div class="card">
+    <h2>Petición HTTP</h2>
+    <form method="post" action="/lab/request">
+      <div class="row">
+        <select name="metodo" style="width:auto">
+          <option>GET</option><option>POST</option><option>HEAD</option><option>PUT</option>
+        </select>
+        <input type="text" name="url" placeholder="https://…" style="flex:1;min-width:220px">
+      </div>
+      <div class="field" style="margin-top:.6rem">
+        <label>Cabeceras (JSON, opcional)</label>
+        <textarea name="cabeceras" rows="2" placeholder='{"Authorization":"Bearer …","Cookie":"a=b"}'></textarea>
+      </div>
+      <div class="field">
+        <label>Cuerpo (solo POST/PUT)</label>
+        <textarea name="cuerpo" rows="3" placeholder="texto o JSON"></textarea>
+      </div>
+      <button class="primary small">Enviar petición</button>
+    </form>
+    <p class="hint">Devuelve estado, tipo, tamaño y una vista previa. Útil para licencias: si responde 200 con binario, la URL vale.</p>
+  </div>
+
+  <div class="card">
+    <h2>Probar una URL del catálogo</h2>
+    <form method="post" action="/lab/catalogo">
+      <div class="field">
+        <label>URL de la ficha</label>
+        <input type="text" name="url" placeholder="https://www.primevideo.com/detail/…">
+      </div>
+      <div class="field">
+        <label>Cookies (opcional; si se omite usa las de Ajustes)</label>
+        <textarea name="cookies" rows="2" placeholder="session-id=…; ubid-main=…"></textarea>
+      </div>
+      <div class="row">
+        <button class="primary small" formaction="/lab/catalogo">Probar catálogo</button>
+        <button class="small" formaction="/lab/captura">Probar captura</button>
+        <button class="small" formaction="/lab/descarga">Probar descarga</button>
+      </div>
+    </form>
+    <p class="hint">
+      <b>Catálogo</b>: lista capítulos. <b>Captura</b>: abre el reproductor y enseña manifiesto y licencia.
+      <b>Descarga</b>: añade la serie y encola de verdad (mira la cola).
+    </p>
+  </div>
+</div>
+
+{% if jobs %}
+<div class="card" style="margin-top:1rem">
+  <h2>Últimos trabajos</h2>
+  <table>
+    <thead><tr><th>#</th><th>Estado</th><th>Serie</th><th>Archivo</th><th>Error</th></tr></thead>
+    <tbody>
+    {% for j in jobs %}
+      <tr>
+        <td>{{ j.id }}</td>
+        <td><span class="badge {{ j.status }}">{{ j.status }}</span></td>
+        <td>{{ j.serie or "-" }}<br><small class="dim">{{ j.episodio or "" }}</small></td>
+        <td>{% if j.file %}<small>{{ j.file }}</small><br>{{ (j.size / 1048576)|round(1) }} MB{% else %}-{% endif %}</td>
+        <td><small style="color:#ffb9bd">{{ (j.error or "")[:160] }}</small></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <p style="margin-top:.6rem"><a href="/queue">Ir a la cola</a></p>
+</div>
+{% endif %}
+{% endblock %}
