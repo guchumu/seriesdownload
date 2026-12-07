@@ -16,3 +16,6 @@ dashboard/config/seed.json
 dashboard/.venv/
 dashboard/tools/ffmpeg
 dashboard/tools/mp4decrypt
+
+# paquetes de actualizacion
+*.zip
