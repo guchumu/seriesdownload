@@ -209,6 +209,19 @@ Plataformas DRM incluidas, cada una con su configuración independiente:
 - *Disney+ (DASH con DRM)*
 - *DRM genérico (DASH)* para cualquier otra que exponga MPD + licencia
 
+### Novedades (estrenos por plataforma)
+
+Página **Novedades**: estrenos de los últimos y próximos días en Netflix, Prime
+Video, Disney+, Max, Apple TV+, Filmin, Movistar+ y SkyShowtime, más los
+episodios emitidos en tu biblioteca (30 días) con botón de descarga.
+
+- Fuente: calendario público de TVmaze (`/schedule/web`), sin cookies ni claves.
+  No es scraping de cada plataforma: sus catálogos de novedades están detrás de
+  sesión, y TVmaze ya publica estreno, plataforma y carátula.
+- Agrupa los estrenos del mismo día y serie (`T01E01–E08 · 8 capítulos`) y marca
+  lo que aún no ha salido.
+- Filtros por días (±1 a ±14) y por plataforma. Caché de 30 minutos.
+
 ### Alta automática: pega el enlace
 
 *Añadir* tiene un campo único: pegas cualquier enlace y el panel detecta la

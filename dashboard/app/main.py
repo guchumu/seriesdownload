@@ -16,11 +16,12 @@ from . import cookies as cookies_mod
 from . import curlparse
 from . import harparse
 from . import prime
+from . import novedades as novedades_mod
 from . import router
 from . import db, notify, plugins, scheduler, service
 from .downloader import downloader
 
-APP_VERSION = "2026-12-07.6"
+APP_VERSION = "2026-12-07.7"
 
 BASE = Path(__file__).resolve().parent
 
@@ -561,6 +562,38 @@ def _mark_got(ids: list[int], got: int) -> None:
             db.x("UPDATE episodes SET got=1, status='done', updated_at=? WHERE id=?", (db.now(), eid))
         else:
             db.x("UPDATE episodes SET got=0, updated_at=? WHERE id=?", (db.now(), eid))
+
+
+@app.get("/novedades", response_class=HTMLResponse)
+async def novedades_page(request: Request, dias: int = 3, plataforma: str = ""):
+    dias = max(0, min(14, dias))
+    items = await asyncio.to_thread(novedades_mod.novedades, -dias, dias)
+    if plataforma:
+        items = [n for n in items if n.plataforma == plataforma]
+
+    mis_series = {
+        (s["title"] or "").lower(): s
+        for s in db.q("SELECT id, title, poster, platform_key FROM series")
+    }
+    for item in items:
+        serie = mis_series.get(item.serie.lower())
+        item.en_biblioteca = bool(serie)
+        item.serie_id = serie["id"] if serie else 0
+        if not item.poster and serie:
+            item.poster = serie["poster"]
+
+    # Emitidos en tu biblioteca en los últimos 30 días
+    recientes = db.q(
+        "SELECT e.*, s.title AS serie, s.id AS serie_id, s.poster, p.name AS plataforma"
+        " FROM episodes e JOIN series s ON s.id=e.series_id"
+        " JOIN platforms p ON p.key=s.platform_key"
+        " WHERE e.air_date IS NOT NULL AND e.air_date >= date('now','-30 day')"
+        " ORDER BY e.air_date DESC, s.title LIMIT 60"
+    )
+    nombres = {p["key"]: p["name"] for p in db.q("SELECT key,name FROM platforms")}
+    return render(request, "novedades.html", items=items, dias=dias,
+                  plataforma=plataforma, recientes=recientes,
+                  nombres=nombres)
 
 
 @app.get("/pendientes", response_class=HTMLResponse)

@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %}Novedades · SerieDash{% endblock %}
+{% block content %}
+<div class="row" style="justify-content:space-between">
+  <h1>Novedades</h1>
+  <form method="get" action="/novedades" class="row">
+    <select name="dias" style="width:auto">
+      {% for d in [1, 3, 7, 14] %}
+        <option value="{{ d }}" {{ "selected" if dias == d else "" }}>±{{ d }} días</option>
+      {% endfor %}
+    </select>
+    <select name="plataforma" style="width:auto">
+      <option value="">Todas las plataformas</option>
+      {% for clave, nombre in nombres.items() %}
+        <option value="{{ clave }}" {{ "selected" if plataforma == clave else "" }}>{{ nombre }}</option>
+      {% endfor %}
+    </select>
+    <button class="primary small">Filtrar</button>
+  </form>
+</div>
+
+<p class="hint">Estrenos de plataformas web según TVmaze. Los marcados «estreno» aún no han salido.</p>
+
+{% if items %}
+<div class="novedades">
+  {% for n in items %}
+    <div class="nov">
+      {% if n.poster %}
+        <img class="nov-poster" src="{{ n.poster }}" alt="" loading="lazy">
+      {% else %}
+        <div class="nov-poster nov-ph">{{ n.serie[:2] }}</div>
+      {% endif %}
+      <div class="nov-body">
+        <div class="nov-title">
+          {% if n.serie_id %}
+            <a href="/series/{{ n.serie_id }}">{{ n.serie }}</a>
+          {% else %}
+            {{ n.serie }}
+          {% endif %}
+        </div>
+        <div class="nov-ep">{{ n.capitulo }}</div>
+        <div class="row" style="gap:.35rem;margin-top:.3rem">
+          <span class="pill">{{ nombres.get(n.plataforma, n.canal) }}</span>
+          <span class="pill">{{ n.fecha }}</span>
+          {% if n.estreno %}<span class="badge queued">estreno</span>{% endif %}
+          {% if n.en_biblioteca %}<span class="badge done">en tu biblioteca</span>{% endif %}
+        </div>
+      </div>
+    </div>
+  {% endfor %}
+</div>
+{% else %}
+<div class="empty">Sin novedades en ese rango. Prueba a ampliar los días.</div>
+{% endif %}
+
+<h2 style="margin-top:1.6rem">Emitidos en tu biblioteca (30 días)</h2>
+{% if recientes %}
+<table>
+  <thead><tr><th style="width:52px"></th><th>Serie</th><th>Capítulo</th><th>Plataforma</th><th>Emisión</th><th></th></tr></thead>
+  <tbody>
+  {% for e in recientes %}
+    <tr>
+      <td>{% if e.poster %}<img class="thumb" src="{{ e.poster }}" alt="" loading="lazy">{% endif %}</td>
+      <td><a href="/series/{{ e.serie_id }}">{{ e.serie }}</a></td>
+      <td>T{{ "%02d"|format(e.season) }}E{{ "%02d"|format(e.number) }} · {{ e.title }}</td>
+      <td><span class="pill">{{ e.plataforma }}</span></td>
+      <td>{{ e.air_date }}</td>
+      <td>
+        {% if e.status != 'done' %}
+        <form class="inline" method="post" action="/episodes/{{ e.id }}/download">
+          <button class="small primary">Descargar</button>
+        </form>
+        {% else %}<span class="badge done">hecho</span>{% endif %}
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<div class="empty">Nada emitido en los últimos 30 días según tu biblioteca.</div>
+{% endif %}
+{% endblock %}

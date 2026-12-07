@@ -245,3 +245,30 @@ input[type="file"]::file-selector-button:hover { background: #24303f; }
   color: var(--sd-dim); font-size: .65rem; text-align: center;
 }
 .serie-row { display: flex; align-items: center; gap: .65rem; }
+
+/* --- novedades --- */
+.novedades {
+  display: grid; gap: .8rem;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+}
+.nov {
+  display: flex; gap: .7rem; padding: .6rem;
+  background: linear-gradient(180deg, var(--sd-panel), var(--sd-bg-soft));
+  border: 1px solid var(--sd-line); border-radius: 12px;
+}
+.nov-poster {
+  width: 56px; height: 80px; object-fit: cover; border-radius: 8px;
+  border: 1px solid var(--sd-line); flex: 0 0 auto;
+}
+.nov-ph {
+  display: flex; align-items: center; justify-content: center;
+  color: var(--sd-dim); font-size: .8rem; background: var(--sd-panel-2);
+}
+.nov-body { min-width: 0; flex: 1 1 auto; }
+.nov-body .row { display: flex; flex-wrap: wrap; gap: .3rem; align-items: center; }
+.nov-body .pill, .nov-body .badge { flex: 0 0 auto; width: auto; }
+.nov-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nov-ep { color: var(--sd-dim); font-size: .84rem; }
+
+/* Botones dentro de formularios en linea: que no ocupen todo el ancho */
+form.row > button, .row > button, form.inline button { width: auto !important; flex: 0 0 auto; }

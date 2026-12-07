@@ -13,6 +13,7 @@
   <nav>
     <a href="/" class="{{ 'active' if request.url.path == '/' else '' }}">Panel</a>
     <a href="/library" class="{{ 'active' if request.url.path.startswith('/library') or request.url.path.startswith('/series') else '' }}">Biblioteca</a>
+    <a href="/novedades" class="{{ 'active' if request.url.path.startswith('/novedades') else '' }}">Novedades</a>
     <a href="/add" class="{{ 'active' if request.url.path.startswith('/add') or request.url.path.startswith('/search') else '' }}">Añadir</a>
     <a href="/pendientes" class="{{ 'active' if request.url.path.startswith('/pendientes') else '' }}">Pendientes</a>
     <a href="/queue" class="{{ 'active' if request.url.path.startswith('/queue') else '' }}">Cola</a>
