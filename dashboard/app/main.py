@@ -26,6 +26,17 @@ from .downloader import downloader
 
 APP_VERSION = "2026-12-09.3"
 
+# Sirve para saber exactamente qué código corre en el contenedor, sin depender
+# del número de versión (que se olvida de subir).
+FEATURES = [
+    "captura_mp4",        # pistas MP4 sueltas para Prime
+    "cookies_dominios",   # respeta el dominio de cada cookie
+    "aviso_login",        # avisa si la pagina pide iniciar sesion
+    "debug_cookies",      # nombres de cookies en /debug
+    "disney_catalogo",
+    "lab",
+]
+
 BASE = Path(__file__).resolve().parent
 
 # Dominio orientativo de cada plataforma, solo para avisar si el fichero no pega.
@@ -772,7 +783,8 @@ async def lab_descarga(request: Request):
 
 @app.get("/health")
 async def health():
-    return {"ok": True, "version": APP_VERSION, "stats": service.stats()}
+    return {"ok": True, "version": APP_VERSION, "features": FEATURES,
+            "stats": service.stats()}
 
 # --- Rutas añadidas (marcado manual de capítulos descargados) -------------
 
