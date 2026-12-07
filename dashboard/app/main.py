@@ -24,7 +24,7 @@ from . import router
 from . import db, notify, plugins, scheduler, service
 from .downloader import downloader
 
-APP_VERSION = "2026-12-08.7"
+APP_VERSION = "2026-12-09.3"
 
 BASE = Path(__file__).resolve().parent
 
