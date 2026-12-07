@@ -12,6 +12,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from . import applog
 from . import cookies as cookies_mod
 from . import curlparse
 from . import harparse
@@ -21,7 +22,7 @@ from . import router
 from . import db, notify, plugins, scheduler, service
 from .downloader import downloader
 
-APP_VERSION = "2026-12-07.7"
+APP_VERSION = "2026-12-08.1"
 
 BASE = Path(__file__).resolve().parent
 
@@ -49,6 +50,7 @@ async def lifespan(app: FastAPI):
     db.init()
     await downloader.start()
     scheduler.configure()
+    applog.log("info", f"SerieDash {APP_VERSION} arrancado")
     db.log("Dashboard iniciado")
     yield
     await downloader.stop()
@@ -538,6 +540,104 @@ async def platform_config(key: str, request: Request):
 async def test_telegram():
     ok, detail = await notify.send("SerieDash: prueba de notificaciones correcta.")
     return back("/settings", msg=f"Telegram: {detail}" if ok else "", err="" if ok else f"Telegram: {detail}")
+
+
+# --------------------------------------------------------------------------
+# Depuración
+# --------------------------------------------------------------------------
+def _debug_token_ok(request: Request) -> bool:
+    esperado = (db.settings().get("debug_token") or "").strip()
+    if not esperado:
+        return True
+    enviado = (request.headers.get("x-debug-token")
+               or request.query_params.get("token") or "")
+    return enviado == esperado
+
+
+@app.get("/debug", response_class=HTMLResponse)
+async def debug_page(request: Request, msg: str = ""):
+    plat = []
+    for row in db.q("SELECT * FROM platforms WHERE plugin='dashdrm' ORDER BY key"):
+        cfg = db.platform_config(row)
+        plat.append({
+            "key": row["key"],
+            "name": row["name"],
+            "license": bool(cfg.get("license_url")),
+            "device": bool(cfg.get("device_id")),
+            "cert": bool(cfg.get("service_cert_url")),
+            "config": applog.mask(cfg),
+        })
+    jobs = db.q(
+        "SELECT j.id, j.status, j.progress, j.created_at, j.finished_at,"
+        " substr(coalesce(j.error,''),1,400) AS error, substr(coalesce(j.log,''),1,300) AS log,"
+        " e.title AS episode, s.title AS serie"
+        " FROM jobs j LEFT JOIN episodes e ON e.id=j.episode_id"
+        " LEFT JOIN series s ON s.id=e.series_id ORDER BY j.id DESC LIMIT 15")
+    return render(request, "debug.html",
+                  msg=msg,
+                  debug_version=APP_VERSION,
+                  uptime=applog.uptime(),
+                  plataformas=plat,
+                  jobs=jobs,
+                  entradas=applog.entries(200),
+                  informes=applog.list_reports(),
+                  token_activo=bool((db.settings().get("debug_token") or "").strip()))
+
+
+@app.post("/debug/report")
+async def debug_report_form(request: Request):
+    form = await request.form()
+    texto = (form.get("data") or "").strip()
+    if not texto:
+        return back("/debug", err="Pega algo antes de enviar.")
+    nombre = (form.get("name") or "manual").strip()
+    applog.save_report(nombre, texto)
+    return back("/debug", msg="Informe guardado.")
+
+
+@app.get("/debug/report/{name}", response_class=HTMLResponse)
+async def debug_report_view(request: Request, name: str):
+    try:
+        contenido = applog.read_report(name)
+    except FileNotFoundError:
+        return back("/debug", err="Ese informe no existe.")
+    return render(request, "debug_report.html", fichero=name, contenido=contenido)
+
+
+@app.get("/api/debug")
+async def api_debug_list(request: Request):
+    if not _debug_token_ok(request):
+        return JSONResponse({"ok": False, "error": "token requerido"}, status_code=401)
+    return JSONResponse({"ok": True, "version": APP_VERSION,
+                         "informes": applog.list_reports(),
+                         "log": applog.entries(120)})
+
+
+@app.post("/api/debug")
+async def api_debug_post(request: Request):
+    """Recibe un informe desde fuera (JSON o texto) y lo guarda en /data/reports.
+
+    Cuerpo JSON: {"name": "prime_playback", "data": {...}} o cualquier JSON/texto.
+    """
+    if not _debug_token_ok(request):
+        return JSONResponse({"ok": False, "error": "token requerido"}, status_code=401)
+    crudo = await request.body()
+    if not crudo:
+        return JSONResponse({"ok": False, "error": "cuerpo vacio"}, status_code=400)
+    texto = crudo.decode("utf-8", "ignore")
+    nombre = "api"
+    datos = texto
+    try:
+        parsed = json.loads(texto)
+        if isinstance(parsed, dict) and "data" in parsed:
+            nombre = str(parsed.get("name") or "api")
+            datos = parsed["data"]
+        elif isinstance(parsed, dict) and "name" in parsed:
+            nombre = str(parsed.get("name"))
+    except ValueError:
+        pass
+    guardado = applog.save_report(nombre, datos)
+    return JSONResponse({"ok": True, "name": guardado})
 
 
 @app.get("/health")

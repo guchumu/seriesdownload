@@ -18,6 +18,7 @@
     <a href="/pendientes" class="{{ 'active' if request.url.path.startswith('/pendientes') else '' }}">Pendientes</a>
     <a href="/queue" class="{{ 'active' if request.url.path.startswith('/queue') else '' }}">Cola</a>
     <a href="/settings" class="{{ 'active' if request.url.path.startswith('/settings') else '' }}">Ajustes</a>
+    <a href="/debug" class="{{ 'active' if request.url.path.startswith('/debug') else '' }}">Debug</a>
   </nav>
   <span class="pill">{{ stats.series or 0 }} series · {{ stats.pending or 0 }} pendientes</span>
 </header>

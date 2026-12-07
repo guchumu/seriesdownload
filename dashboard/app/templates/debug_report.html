@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Informe · SerieDash{% endblock %}
+{% block content %}
+<div class="row" style="justify-content:space-between">
+  <h1>{{ fichero }}</h1>
+  <a class="btn" href="/debug">volver</a>
+</div>
+<pre class="debug-log">{{ contenido }}</pre>
+{% endblock %}

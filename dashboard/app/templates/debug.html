@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% block title %}Debug · SerieDash{% endblock %}
+{% block content %}
+<div class="row" style="justify-content:space-between">
+  <h1>Depuración</h1>
+  <span class="pill">versión {{ debug_version }} · activo {{ (uptime // 60)|int }} min</span>
+</div>
+<p class="hint">Esta página no muestra cookies ni claves: solo recuentos y datos ocultos.</p>
+
+{% if msg %}<div class="flash ok">{{ msg }}</div>{% endif %}
+
+<div class="grid c2">
+  <div class="card">
+    <h2>Plataformas DRM</h2>
+    <table>
+      <thead><tr><th>Plataforma</th><th>Licencia</th><th>deviceID</th><th>Cert.</th></tr></thead>
+      <tbody>
+      {% for p in plataformas %}
+        <tr>
+          <td><b>{{ p.name }}</b><br><small class="dim">{{ p.key }}</small></td>
+          <td>{{ "sí" if p.license else "no" }}</td>
+          <td>{{ "sí" if p.device else "no" }}</td>
+          <td>{{ "sí" if p.cert else "no" }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2>Enviar un informe</h2>
+    <p class="hint">Pega aquí lo que quieras que revise (JSON de una reproducción, un error, un HAR recortado…).</p>
+    <form method="post" action="/debug/report">
+      <div class="field">
+        <label>Nombre</label>
+        <input type="text" name="name" placeholder="prime_playback">
+      </div>
+      <div class="field">
+        <label>Contenido</label>
+        <textarea name="data" rows="6" placeholder='{"pega":"aquí"}'></textarea>
+      </div>
+      <button class="primary small">Guardar informe</button>
+    </form>
+    <p class="hint" style="margin-top:.6rem">
+      API: <code>POST /api/debug</code> con JSON <code>{"name":"...","data":...}</code>.
+      {% if token_activo %}Requiere cabecera <code>x-debug-token</code>.{% endif %}
+    </p>
+  </div>
+</div>
+
+<div class="card" style="margin-top:1rem">
+  <h2>Últimos trabajos</h2>
+  <table>
+    <thead><tr><th>#</th><th>Estado</th><th>Serie</th><th>Capítulo</th><th>Error / log</th></tr></thead>
+    <tbody>
+    {% for j in jobs %}
+      <tr>
+        <td>{{ j.id }}</td>
+        <td><span class="badge {{ j.status }}">{{ j.status }}</span></td>
+        <td>{{ j.serie or "-" }}</td>
+        <td>{{ j.episode or "-" }}</td>
+        <td>
+          {% if j.error %}<div style="color:#ffb9bd">{{ j.error }}</div>{% endif %}
+          {% if j.log %}<small class="dim">{{ j.log }}</small>{% endif %}
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="5" class="dim">Sin trabajos todavía.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<div class="card" style="margin-top:1rem">
+  <h2>Informes guardados</h2>
+  {% if informes %}
+  <table>
+    <thead><tr><th>Fichero</th><th>Tamaño</th><th>Fecha</th><th></th></tr></thead>
+    <tbody>
+    {% for i in informes %}
+      <tr>
+        <td><a href="/debug/report/{{ i.name }}">{{ i.name }}</a></td>
+        <td>{{ (i.size / 1024)|round(1) }} KB</td>
+        <td>{{ i.mtime }}</td>
+        <td><a href="/debug/report/{{ i.name }}">ver</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+    <div class="empty">Ningún informe todavía.</div>
+  {% endif %}
+</div>
+
+<div class="card" style="margin-top:1rem">
+  <h2>Log</h2>
+  <pre class="debug-log">{% for e in entradas %}[{{ e.ts }}] {{ e.nivel|upper }} {{ e.msg }}
+{% else %}Sin actividad.{% endfor %}</pre>
+</div>
+{% endblock %}

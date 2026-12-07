@@ -434,10 +434,16 @@ def playback(title_id: str, cfg: dict, cookies: str = "",
            and not u.lower().split("?")[0].endswith((".vtt", ".ttml"))]
     elegidas = mp4 or pistas
     if not elegidas:
-        raise PrimeError(
-            "La reproduccion no trajo pistas. Activa PRIME_DEBUG=1 y enviame "
-            "/data/prime_playback.json para ajustar el parser."
-        )
+        from . import applog
+
+        guardado = ""
+        try:
+            guardado = applog.save_report("prime_playback", data)
+        except Exception:  # noqa: BLE001
+            pass
+        pista = (f" Se guardo el volcado en /debug/report/{guardado}."
+                 if guardado else " Revisa /debug para el volcado.")
+        raise PrimeError("La reproduccion no trajo pistas." + pista)
 
     licencia = next((u for u in licencias if "GetWidevineLicense" in u), "") \
         or (licencias[0] if licencias else "")

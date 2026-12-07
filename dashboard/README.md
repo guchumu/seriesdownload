@@ -209,6 +209,19 @@ Plataformas DRM incluidas, cada una con su configuración independiente:
 - *Disney+ (DASH con DRM)*
 - *DRM genérico (DASH)* para cualquier otra que exponga MPD + licencia
 
+### Depuración (página /debug y API)
+
+- `GET /debug`: estado de las plataformas DRM (licencia/deviceID/certificado, con
+  valores ocultos), últimos 15 trabajos con su error, informes guardados y el log
+  en vivo. Nunca muestra cookies ni claves.
+- `POST /debug/report` (formulario) o `POST /api/debug` con JSON
+  `{"name":"prime_playback","data":{...}}`: guarda el informe en `/data/reports`
+  y aparece en la página.
+- `GET /api/debug`: lista de informes + últimas 120 líneas de log.
+- Si defines `debug_token` en Ajustes, la API exige `x-debug-token`.
+- Cuando la reproducción de Prime no trae pistas, el panel guarda el volcado
+  automáticamente y el error enlaza al informe.
+
 ### Novedades (estrenos por plataforma)
 
 Página **Novedades**: estrenos de los últimos y próximos días en Netflix, Prime
