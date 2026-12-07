@@ -13,7 +13,7 @@
   <div class="card">
     <h2>Plataformas DRM</h2>
     <table>
-      <thead><tr><th>Plataforma</th><th>Licencia</th><th>deviceID</th><th>Cert.</th></tr></thead>
+      <thead><tr><th>Plataforma</th><th>Licencia</th><th>deviceID</th><th>Cert.</th><th>Cookies</th></tr></thead>
       <tbody>
       {% for p in plataformas %}
         <tr>
@@ -21,6 +21,7 @@
           <td>{{ "sí" if p.license else "no" }}</td>
           <td>{{ "sí" if p.device else "no" }}</td>
           <td>{{ "sí" if p.cert else "no" }}</td>
+          <td><small>{{ p.cookies_file }}<br>{{ p.cookies_nombres|join(", ") if p.cookies_nombres else "sin cookies" }}</small></td>
         </tr>
       {% endfor %}
       </tbody>

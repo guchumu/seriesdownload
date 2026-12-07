@@ -579,12 +579,23 @@ async def debug_page(request: Request, msg: str = ""):
     plat = []
     for row in db.q("SELECT * FROM platforms WHERE plugin='dashdrm' ORDER BY key"):
         cfg = db.platform_config(row)
+        nombres: list[str] = []
+        fichero = (cfg.get("cookies_file") or "").strip()
+        if fichero:
+            ruta = db.COOKIES_DIR / fichero
+            if ruta.is_file():
+                from . import cookies as cookies_mod
+
+                nombres = sorted({n for _d, n, _v in cookies_mod.parse(
+                    ruta.read_text("utf-8", "ignore"))})
         plat.append({
             "key": row["key"],
             "name": row["name"],
             "license": bool(cfg.get("license_url")),
             "device": bool(cfg.get("device_id")),
             "cert": bool(cfg.get("service_cert_url")),
+            "cookies_file": fichero or "-",
+            "cookies_nombres": nombres,
             "config": applog.mask(cfg),
         })
     jobs = db.q(
