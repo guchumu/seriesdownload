@@ -129,11 +129,13 @@ async def _capturar_async(url: str, cookies: str, segundos: float) -> Captura:
                         "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"),
         )
         galletas = _cookies_playwright(cookies)
+        cap.notas.append(f"cookies recibidas: {len(galletas)}")
         if galletas:
             try:
                 await contexto.add_cookies(galletas)
-            except Exception:  # noqa: BLE001
-                cap.notas.append("No se pudieron inyectar todas las cookies")
+                cap.notas.append(f"cookies inyectadas: {len(galletas)}")
+            except Exception as exc:  # noqa: BLE001
+                cap.notas.append(f"ERROR al inyectar cookies: {type(exc).__name__}: {exc}")
 
         pagina = await contexto.new_page()
 
