@@ -603,8 +603,11 @@ async def debug_page(request: Request, msg: str = ""):
 
         try:
             motor = _dl._drm_config(row)
-            motor_n = len([x for x in (motor.get("cookies_raw") or "").split(";") if "=" in x])
-            motor_txt = f"crudo {len(motor.get('cookies_raw') or '')} car."
+            raw = motor.get("cookies_raw") or ""
+            from . import cookies as _ck
+
+            motor_n = len(_ck.parse(raw)) or len([x for x in raw.split(";") if "=" in x])
+            motor_txt = f"crudo {len(raw)} car."
         except Exception:  # noqa: BLE001
             motor_n, motor_txt = 0, "error"
         plat.append({
