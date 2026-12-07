@@ -221,6 +221,10 @@ class DashDrmPlugin(BasePlugin):
 
     async def resolve(self, series: dict, episode: dict) -> str:
         url = (episode.get("url") or "").strip()
+        gti = (episode.get("external_id") or "").strip()
+        if not url and gti.startswith("amzn1.dv.gti"):
+            # Capítulo del catálogo: la reproducción se pide en el momento.
+            return "prime://" + gti
         if not url:
             raise PluginError(
                 "Este capitulo esta en el catalogo pero sin URL de reproduccion. "

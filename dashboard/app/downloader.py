@@ -283,6 +283,24 @@ class Downloader:
         outdir.mkdir(parents=True, exist_ok=True)
         final = outdir / f"{base}.mp4"
 
+        # Capítulo del catálogo de Prime: se piden pistas y licencia ahora.
+        cfg = self._drm_config(platform)
+        if (mpd_url or "").startswith("prime://"):
+            from . import prime as prime_mod
+
+            gti = mpd_url[len("prime://"):]
+            self._push(job_id, "Pidiendo la reproduccion a Prime...")
+            try:
+                pb = await asyncio.to_thread(prime_mod.playback, gti, cfg, cfg["cookies"])
+            except prime_mod.PrimeError as exc:
+                self._fail(job_id, ep_id, str(exc))
+                return
+            if pb.license_url:
+                cfg["license_url"] = pb.license_url
+            await self._run_drm_tracks(job, series, episode, platform, pb.tracks,
+                                       outdir, base, cfg=cfg)
+            return
+
         # Pistas sueltas (MP4/fMP4 cifrados) en vez de un manifiesto .mpd.
         urls = [u for u in (mpd_url or "").split(";") if u.strip()]
         if urls and all(_is_media_url(u) for u in urls):
@@ -423,14 +441,14 @@ class Downloader:
 
     async def _run_drm_tracks(self, job: dict, series: dict, episode: dict,
                               platform: dict, urls: list[str], outdir: Path,
-                              base: str) -> None:
+                              base: str, cfg: dict | None = None) -> None:
         """Descarga pistas MP4 directas (video y/o audio), las descifra y las une."""
         import httpx
 
         from . import drm
 
         job_id, ep_id = job["id"], job["episode_id"]
-        cfg = self._drm_config(platform)
+        cfg = cfg or self._drm_config(platform)
         final = outdir / f"{base}.mp4"
 
         headers = drm._headers(cfg["headers"], cfg["cookies"])

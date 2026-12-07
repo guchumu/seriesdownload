@@ -15,13 +15,14 @@ from __future__ import annotations
 import json
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import httpx
 
 GTI = re.compile(r"amzn1\.dv\.gti\.[0-9a-fA-F-]+")
 API = "https://atv-ps-eu.primevideo.com/cdp/lumina/playerChromeResources/v1"
+PLAYBACK = "https://atv-ps-eu.primevideo.com/cdp/catalog/GetPlaybackResources"
 PAGE = "https://www.primevideo.com/detail/{gti}"
 HYDRATION = re.compile(
     r'<script id="dv-web-page-hydration-data"[^>]*>(.*?)</script>', re.S)
@@ -283,3 +284,120 @@ def _series_from_state(estado: dict) -> str:
                     if isinstance(titulo, str) and titulo.strip():
                         return re.sub(r"\s*[-:·]\s*Temporada.*$", "", titulo).strip()
     return ""
+
+
+# --------------------------------------------------------------------------
+# Reproducción: pistas + licencia de un capítulo
+# --------------------------------------------------------------------------
+@dataclass
+class PrimePlayback:
+    tracks: list[str]
+    license_url: str
+    raw_keys: list[str] = field(default_factory=list)
+
+
+def _walk_strings(node, pred, out: list[str], depth: int = 0) -> None:
+    if depth > 10:
+        return
+    if isinstance(node, dict):
+        for value in node.values():
+            _walk_strings(value, pred, out, depth + 1)
+    elif isinstance(node, list):
+        for value in node:
+            _walk_strings(value, pred, out, depth + 1)
+    elif isinstance(node, str):
+        if pred(node) and node not in out:
+            out.append(node)
+
+
+def playback(title_id: str, cfg: dict, cookies: str = "",
+             timeout: float = 30.0) -> PrimePlayback:
+    """Pide PlaybackUrls del capítulo. Devuelve pistas .mp4 y URL de licencia."""
+    device_id = (cfg.get("device_id") or "").strip()
+    if not device_id:
+        raise PrimeError(
+            "Falta deviceID de Prime para pedir la reproduccion. "
+            "Pega una vez la URL de playerChromeResources en Ajustes."
+        )
+
+    params = {
+        "deviceID": device_id,
+        "deviceTypeID": (cfg.get("device_type_id") or "AOAGZA014O5RE").strip(),
+        "gascEnabled": "true",
+        "marketplaceID": (cfg.get("marketplace_id") or "A3K6Y4MI8GDYMT").strip(),
+        "uxLocale": "es_ES",
+        "firmware": "1",
+        "titleId": title_id,
+        "consumptionType": "Streaming",
+        "desiredResources": "PlaybackUrls,SubtitleUrls,ForcedNarratives,PlaybackSettings",
+        "widgetScheme": "pvplayer-web-v6",
+        "excludeProfileLockRestrictions": "true",
+    }
+    headers = {
+        "User-Agent": UA,
+        "Accept": "application/json",
+        "Referer": "https://www.primevideo.com/",
+        "Origin": "https://www.primevideo.com",
+    }
+    if cookies:
+        headers["Cookie"] = cookies
+
+    try:
+        with httpx.Client(timeout=timeout, follow_redirects=True) as client:
+            resp = client.get(PLAYBACK, params=params, headers=headers)
+    except httpx.HTTPError as exc:
+        raise PrimeError(f"No se pudo pedir la reproduccion: {exc}") from exc
+
+    if os.environ.get("PRIME_DEBUG"):
+        try:
+            out = Path(os.environ.get("DATA_DIR", ".")) / "prime_playback.json"
+            out.write_text(resp.text[:2_000_000], "utf-8")
+        except OSError:
+            pass
+
+    if resp.status_code >= 400:
+        raise PrimeError(
+            f"La reproduccion respondio {resp.status_code}. Cookies caducadas, "
+            "titulo no incluido en la suscripcion o deviceID de otra sesion."
+        )
+    try:
+        data = resp.json()
+    except ValueError:
+        # Algunas respuestas llegan con prefijo anti-JSON-hijacking
+        texto = resp.text
+        inicio = texto.find("{")
+        if inicio < 0:
+            raise PrimeError("La reproduccion no devolvio JSON.")
+        try:
+            data = json.loads(texto[inicio:])
+        except ValueError as exc:
+            raise PrimeError("La reproduccion devolvio un JSON invalido.") from exc
+
+    pistas: list[str] = []
+    licencias: list[str] = []
+
+    def es_pista(url: str) -> bool:
+        base = url.split("?", 1)[0].lower()
+        return base.endswith((".mp4", ".m4s", ".mpd", ".m3u8"))
+
+    def es_licencia(url: str) -> bool:
+        low = url.lower()
+        return "license" in low or "widevine" in low
+
+    _walk_strings(data, es_pista, pistas)
+    _walk_strings(data, es_licencia, licencias)
+
+    # Se prefiere MP4 (lo que entiende el descargador) y se descartan subtitulos.
+    mp4 = [u for u in pistas if ".mp4" in u.lower().split("?")[0]
+           and not u.lower().split("?")[0].endswith((".vtt", ".ttml"))]
+    elegidas = mp4 or pistas
+    if not elegidas:
+        raise PrimeError(
+            "La reproduccion no trajo pistas. Activa PRIME_DEBUG=1 y enviame "
+            "/data/prime_playback.json para ajustar el parser."
+        )
+
+    licencia = next((u for u in licencias if "GetWidevineLicense" in u), "") \
+        or (licencias[0] if licencias else "")
+
+    return PrimePlayback(tracks=elegidas[:4], license_url=licencia, raw_keys=pistas[:8])

@@ -215,9 +215,15 @@ Pega en *Añadir* la URL de la ficha (`https://www.primevideo.com/detail/amzn1.d
 y el panel lista temporada, capítulos y sus títulos. Sale de la página pública de
 Prime (`dv-web-page-hydration-data`), sin cookies.
 
-Los capítulos quedan creados **sin URL de reproducción**: el manifiesto y las
-pistas se piden al reproducir y llevan token de sesión. Para bajarlos hay que
-importar el HAR/tracks de ese capítulo (ver abajo).
+Al pulsar **Descargar** en un capítulo, el panel pide la reproducción a Prime
+(`GetPlaybackResources`) con tus cookies y el `deviceID`, recibe las pistas y la
+URL de licencia de ese capítulo, y sigue solo: descarga, pide claves, descifra y
+une.
+
+El `deviceID` se guarda automáticamente al importar el cURL/HAR de la licencia
+(o se escribe a mano en Ajustes). Si la reproducción falla, arranca el contenedor
+con `PRIME_DEBUG=1` para guardar `/data/prime_playback.json` y poder ajustar el
+parser.
 
 ### Pistas MP4 directas (así sirve Prime)
 

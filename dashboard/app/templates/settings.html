@@ -68,6 +68,16 @@
           <input type="text" name="pssh" value="{{ p.config.get('pssh', '') }}">
           <label>Cabeceras extra en JSON (opcional)</label>
           <input type="text" name="headers" value="{{ p.config.get('headers', '') }}" placeholder='{"Authorization": "Bearer ..."}'>
+          <div class="grid c2" style="gap:.5rem;margin-top:.5rem">
+            <div>
+              <label>deviceID (Prime)</label>
+              <input type="text" name="device_id" value="{{ p.config.get('device_id', '') }}" placeholder="1b0ad319-…">
+            </div>
+            <div>
+              <label>deviceTypeID / marketplaceID</label>
+              <input type="text" name="device_type_id" value="{{ p.config.get('device_type_id', '') }}" placeholder="AOAGZA014O5RE">
+            </div>
+          </div>
           {% endif %}
           <button class="small primary" style="margin-top:.5rem">Guardar</button>
         </form>

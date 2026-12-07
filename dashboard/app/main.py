@@ -407,6 +407,8 @@ async def platform_har(key: str, file: UploadFile = File(...)):
     avisos: list[str] = []
     if cap.license_url:
         cfg["license_url"] = cap.license_url
+        cfg.update({k: v for k, v in prime.params_from_url(cap.license_url).items()
+                    if k != "entity_id"})
         if cap.licence_headers:
             cfg["headers"] = json.dumps(harparse.tidy_headers(cap.licence_headers))
     else:
@@ -456,6 +458,8 @@ async def platform_curl(key: str, request: Request):
 
     cfg = db.platform_config(platform)
     cfg["license_url"] = data["url"]
+    cfg.update({k: v for k, v in prime.params_from_url(data["url"]).items()
+                if k != "entity_id"})
     if data["headers"]:
         cfg["headers"] = json.dumps(data["headers"])
     if data["cookies"]:
@@ -479,10 +483,16 @@ async def platform_config(key: str, request: Request):
     cfg["cookie"] = (form.get("cookie") or "").strip()
     if "license_url" in form:
         cfg["license_url"] = (form.get("license_url") or "").strip()
+        cfg.update({k: v for k, v in prime.params_from_url(cfg["license_url"]).items()
+                    if k != "entity_id"})
     if "pssh" in form:
         cfg["pssh"] = (form.get("pssh") or "").strip()
     if "headers" in form:
         cfg["headers"] = (form.get("headers") or "").strip()
+    if "device_id" in form:
+        cfg["device_id"] = (form.get("device_id") or "").strip()
+    if "device_type_id" in form:
+        cfg["device_type_id"] = (form.get("device_type_id") or "").strip()
     db.x("UPDATE platforms SET config=? WHERE key=?", (json.dumps(cfg), key))
     return back("/settings", msg=f"Configuracion de {key} guardada")
 
