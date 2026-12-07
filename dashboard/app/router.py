@@ -26,7 +26,7 @@ DOMINIOS: list[tuple[tuple[str, ...], str]] = [
     (("primevideo.com", "amazon.com", "amazon.es", "amazon.co.uk", "aiv-cdn.net"), "primedrm"),
     (("netflix.com",), "netflix"),
     (("disneyplus.com",), "disneydrm"),
-    (("max.com", "hbomax.com"), "hbo"),
+    (("max.com", "hbomax.com"), "maxdrm"),
     (("atresplayer.com",), "atresplayer"),
     (("rtve.es",), "rtve"),
     (("mitele.es",), "mitele"),
@@ -41,7 +41,6 @@ PENDIENTES = {
     "netflix": "Netflix usa MSL: manifiesto y licencia viajan cifrados en la misma "
                "petición, así que aún no se puede descargar desde el panel.",
     "disneydrm": "Disney+ aún no tiene resolver de catálogo en el panel.",
-    "hbo": "Max/HBO no está soportado para descarga todavía.",
     "filmin": "Filmin no está soportado para descarga todavía.",
     "movistar": "Movistar+ no está soportado para descarga todavía.",
     "skyshowtime": "SkyShowtime no está soportado para descarga todavía.",

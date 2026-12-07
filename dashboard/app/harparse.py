@@ -44,6 +44,9 @@ class Captura:
     hosts: list[str] = field(default_factory=list)
     candidates: list[str] = field(default_factory=list)
     media_urls: list[str] = field(default_factory=list)
+    service_cert_url: str = ""
+    _manifest_score: int = 0
+    _license_score: int = 0
 
 
 def _headers(entry: dict) -> dict:
@@ -102,34 +105,56 @@ def _is_manifest(url: str, entry: dict) -> bool:
     return any(h in low for h in MANIFEST_HINTS)
 
 
-def _is_license(url: str, entry: dict) -> bool:
-    """Heuristica: la peticion de licencia es un POST con respuesta pequena/binaria."""
+def _license_score(url: str, entry: dict) -> int:
+    """Cuanto mas alto, mas probable que sea la peticion de licencia."""
     low = url.lower()
     if _is_manifest(url, entry):
-        return False
+        return 0
 
     req = entry.get("request") or {}
     resp = entry.get("response") or {}
     method = (req.get("method") or "GET").upper()
     status = resp.get("status") or 0
     if status and status >= 400:
-        return False
+        return 0
     if method != "POST" and not req.get("postData"):
-        return False
+        return 0
 
+    score = 0
+    if "obtain-license" in low:
+        score += 6
+    if "widevine" in low:
+        score += 5
+    if "license" in low:
+        score += 4
     if any(h in low for h in LICENSE_HINTS):
-        return True
+        score += 2
     if any(h in low for h in PLAYBACK_HINTS):
-        return True
+        score += 1
 
     content = resp.get("content") or {}
     mime = (content.get("mimeType") or "").lower()
     size = content.get("size") or 0
     if any(m in mime for m in BINARY_MIMES):
-        return True
-    if req.get("postData") and 0 < size <= 65536:
-        return True
-    return False
+        score += 3
+    elif req.get("postData") and 0 < size <= 65536:
+        score += 1
+    return score
+
+
+def _is_license(url: str, entry: dict) -> bool:
+    return _license_score(url, entry) > 0
+
+
+def _manifest_score(url: str, entry: dict) -> int:
+    if not _is_manifest(url, entry):
+        return 0
+    low = url.lower().split("?", 1)[0]
+    if low.endswith(".mpd"):
+        return 3
+    if low.endswith(".m3u8"):
+        return 2
+    return 1
 
 
 def parse(raw: str | bytes) -> Captura:
@@ -160,7 +185,9 @@ def parse(raw: str | bytes) -> Captura:
         if m:
             hosts.add(m.group(1))
 
-        if not cap.manifest_url and _is_manifest(url, entry):
+        mscore = _manifest_score(url, entry)
+        if mscore > cap._manifest_score:
+            cap._manifest_score = mscore
             cap.manifest_url = url
             cap.headers = _headers(entry)
             cap.cookies = _cookies(entry) or _cookie_list(entry)
@@ -168,13 +195,17 @@ def parse(raw: str | bytes) -> Captura:
         if _is_media(url, entry) and url not in cap.media_urls and len(cap.media_urls) < 6:
             cap.media_urls.append(url)
 
-        if _is_license(url, entry):
+        lscore = _license_score(url, entry)
+        if lscore:
             cap.candidates.append(url)
+            if lscore > cap._license_score:
+                cap._license_score = lscore
+                cap.license_url = url
+                cap.licence_headers = _headers(entry)
+                cap.cookies = cap.cookies or _cookies(entry) or _cookie_list(entry)
 
-        if not cap.license_url and _is_license(url, entry):
-            cap.license_url = url
-            cap.licence_headers = _headers(entry)
-            cap.cookies = cap.cookies or _cookies(entry) or _cookie_list(entry)
+        if "widevine.bin" in url.lower() or "playback-certs" in url.lower():
+            cap.service_cert_url = url
 
     cap.hosts = sorted(hosts)[:8]
 

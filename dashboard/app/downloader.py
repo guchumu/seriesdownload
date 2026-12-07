@@ -289,6 +289,7 @@ class Downloader:
             "pssh": (cfg.get("pssh") or "").strip(),
             "headers": headers,
             "cookies": cookies,
+            "service_cert_url": (cfg.get("service_cert_url") or "").strip(),
             "device_id": (cfg.get("device_id") or "").strip(),
             "device_type_id": (cfg.get("device_type_id") or "").strip(),
             "marketplace_id": (cfg.get("marketplace_id") or "").strip(),
@@ -320,6 +321,12 @@ class Downloader:
                 cfg["license_url"] = pb.license_url
             await self._run_drm_tracks(job, series, episode, platform, pb.tracks,
                                        outdir, base, cfg=cfg)
+            return
+
+        if ".m3u8" in (mpd_url or "").lower():
+            self._fail(job_id, ep_id,
+                       "Ese enlace es HLS (.m3u8). El panel descarga DASH (.mpd); "
+                       "el soporte HLS con DRM aun no esta implementado.")
             return
 
         # Pistas sueltas (MP4/fMP4 cifrados) en vez de un manifiesto .mpd.
@@ -506,6 +513,14 @@ class Downloader:
                 db.x("UPDATE episodes SET status='error', updated_at=? WHERE id=?",
                      (db.now(), ep_id))
                 return
+            cert = b""
+            if cfg.get("service_cert_url"):
+                try:
+                    cert = await asyncio.to_thread(
+                        drm.fetch_service_certificate, cfg["service_cert_url"],
+                        cfg["headers"], cfg["cookies"])
+                except drm.DrmError as exc:
+                    self._push(job_id, f"Aviso: {exc}")
             try:
                 pssh = drm.pssh_from_mp4(encrypted[0].read_bytes()[:8 * 1024 * 1024])
             except drm.DrmError as exc:
@@ -516,6 +531,7 @@ class Downloader:
                 keys = await asyncio.to_thread(
                     drm.get_keys, license_url=cfg["license_url"], pssh=pssh,
                     headers=cfg["headers"], cookies=cfg["cookies"],
+                    service_certificate=cert or None,
                 )
             except drm.DrmError as exc:
                 self._fail(job_id, ep_id, str(exc))

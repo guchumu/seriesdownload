@@ -86,6 +86,7 @@ PLATFORMS = [
     ("drm", "DRM genérico (DASH)", "dashdrm", "download"),
     ("primedrm", "Prime Video (DASH con DRM)", "dashdrm", "download"),
     ("disneydrm", "Disney+ (DASH con DRM)", "dashdrm", "download"),
+    ("maxdrm", "Max / HBO (DASH con DRM)", "dashdrm", "download"),
 ]
 
 

@@ -291,6 +291,22 @@ def _b64_txt(data: bytes | str) -> str:
     return base64.b64encode(data).decode()
 
 
+def fetch_service_certificate(url: str, headers: dict | None = None,
+                              cookies: str | None = None,
+                              timeout: float = 30.0) -> bytes:
+    """Descarga el certificado de servicio (p.ej. playback-certs/widevine.bin)."""
+    if not url:
+        return b""
+    try:
+        with httpx.Client(timeout=timeout, follow_redirects=True) as client:
+            resp = client.get(url, headers=_headers(headers, cookies))
+    except httpx.HTTPError as exc:
+        raise DrmError(f"No se pudo descargar el certificado de servicio: {exc}") from exc
+    if resp.status_code >= 400:
+        raise DrmError(f"El certificado de servicio devolvio HTTP {resp.status_code}.")
+    return resp.content
+
+
 def fetch_mpd(url: str, headers: dict | None = None, cookies: str | None = None,
               timeout: float = 30.0) -> str:
     try:

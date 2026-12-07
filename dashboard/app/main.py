@@ -39,6 +39,7 @@ COOKIE_DOMAIN = {
     "skyshowtime": ["skyshowtime.com"],
     "primedrm": ["primevideo.com", "amazon."],
     "disneydrm": ["disneyplus.com", "bamgrid.com"],
+    "maxdrm": ["max.com", "hbomax.com", "discomax.com"],
 }
 
 
@@ -430,6 +431,12 @@ async def platform_har(key: str, file: UploadFile = File(...)):
     except harparse.HarError as exc:
         return back("/settings", err=str(exc)[:220])
 
+    if (platform.get("plugin") or "") != "dashdrm":
+        destino = db.one("SELECT * FROM platforms WHERE key='drm'")
+        if destino:
+            platform = destino
+            key = "drm"
+
     cfg = db.platform_config(platform)
     avisos: list[str] = []
     if cap.license_url:
@@ -442,6 +449,8 @@ async def platform_har(key: str, file: UploadFile = File(...)):
         avisos.append("sin licencia en el HAR")
     if cap.cookies:
         cfg["cookie"] = cap.cookies
+    if cap.service_cert_url:
+        cfg["service_cert_url"] = cap.service_cert_url
     if cap.manifest_url:
         cfg["last_manifest"] = cap.manifest_url
     db.x("UPDATE platforms SET config=? WHERE key=?", (json.dumps(cfg), key))

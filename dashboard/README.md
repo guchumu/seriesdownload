@@ -219,8 +219,24 @@ plataforma por el dominio (`app/router.py`).
 | `primevideo.com/detail/…` o su ID corto | catálogo completo de la temporada |
 | `.mpd` o pistas `.mp4` | descarga DRM genérica |
 | `atresplayer.com`, `rtve.es`, `mitele.es` | plugins existentes |
+| `max.com` / `hbomax.com` | plataforma Max (descarga vía HAR) |
 | `netflix.com` | aviso: MSL aún no soportado |
-| Disney+, Max, Filmin, Movistar, SkyShowtime | aviso: pendientes |
+| Disney+ | aviso: entrega HLS, pendiente |
+| Filmin, Movistar, SkyShowtime | aviso: pendientes |
+
+## Estado por plataforma
+
+| Plataforma | Catálogo automático | Descarga |
+|---|---|---|
+| Prime Video | sí, pegando la ficha (público) | sí: pide reproducción + licencia |
+| Max / HBO | no: requiere HAR de la ficha | sí: el HAR da MPD + licencia |
+| Disney+ | no | no: sirve HLS (`.m3u8`), falta soporte |
+| Netflix | no | no: MSL |
+| Atresplayer / RTVE / Mitele | sí (plugins propios) | sí (yt-dlp) |
+
+El importador de HAR puntúa candidatos: prefiere `.mpd` sobre `.m3u8`, detecta
+`obtain-license`/`widevine` como licencia y guarda el certificado de servicio
+(`playback-certs/widevine.bin`) cuando aparece.
 
 ### Catálogo automático de Prime
 
