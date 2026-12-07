@@ -67,18 +67,36 @@ def disponible() -> bool:
         return False
 
 
+DOMINIOS_CONOCIDOS = (".primevideo.com", ".disneyplus.com", ".max.com",
+                      ".hbomax.com", ".netflix.com", ".amazon.com")
+
+
 def _cookies_playwright(jar_text: str) -> list[dict]:
-    """Convierte cookies.txt/JSON en cookies de Playwright."""
+    """Convierte cookies.txt/JSON en cookies de Playwright, respetando dominios."""
+    from . import cookies as cookies_mod
+
+    salida: list[dict] = []
+    vistos: set[tuple[str, str]] = set()
+    for dominio, nombre, valor in cookies_mod.parse(jar_text or ""):
+        dom = (dominio or "").strip() or ".primevideo.com"
+        if not dom.startswith("."):
+            dom = "." + dom.lstrip(".")
+        if (dom, nombre) in vistos:
+            continue
+        vistos.add((dom, nombre))
+        salida.append({"name": nombre, "value": valor, "domain": dom, "path": "/"})
+    if salida:
+        return salida
+
+    # Sin dominio en el fichero (cabecera Cookie suelta): se prueba en los conocidos.
     from . import drm
 
     crudo = drm.parse_cookie_text(jar_text)
-    salida = []
     for trozo in (crudo or "").split(";"):
         nombre, _, valor = trozo.strip().partition("=")
         if not nombre:
             continue
-        for dominio in (".primevideo.com", ".disneyplus.com", ".max.com",
-                        ".hbomax.com", ".netflix.com", ".amazon.com"):
+        for dominio in DOMINIOS_CONOCIDOS:
             salida.append({"name": nombre, "value": valor, "domain": dominio,
                            "path": "/"})
     return salida
@@ -212,9 +230,15 @@ async def _capturar_async(url: str, cookies: str, segundos: float) -> Captura:
 
         await asyncio.sleep(segundos)
 
-        # 4) Diagnóstico: titulo, URL y captura de pantalla
+        # 4) Diagnóstico: titulo, texto visible, URL y captura de pantalla
         try:
             cap.notas.append(f"titulo: {await pagina.title()}")
+            try:
+                visible = await pagina.evaluate(
+                    "() => (document.body && document.body.innerText || '').slice(0, 600)")
+                cap.notas.append(f"texto: {visible}")
+            except Exception:  # noqa: BLE001
+                pass
             cap.notas.append(f"url: {pagina.url[:160]}")
             png = await pagina.screenshot(full_page=False)
             from . import applog as _applog
@@ -273,6 +297,12 @@ def capturar(url: str, cookies: str = "", segundos: float | None = None) -> Capt
 
     # Hay plataformas (Prime) que sirven pistas MP4 por rangos en vez de un .mpd.
     if not cap.manifest and not cap.license and not cap.media:
+        texto_pagina = " ".join(str(n) for n in cap.notas).lower()
+        if any(clave in texto_pagina for clave in
+               ("suscribirse", "iniciar sesión", "iniciar sesion", "sign in", "regístrate")):
+            raise CaptureError(
+                "La página se abrió SIN sesión (pide suscribirse o iniciar sesión). "
+                "Sube las cookies de la plataforma en Ajustes y reintenta.")
         raise CaptureError(
             "El navegador no capturó manifiesto, licencia ni pistas. Puede que el "
             "play no se pulsara o que la sesión no esté iniciada."
