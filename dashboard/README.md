@@ -294,6 +294,28 @@ El `deviceID` se guarda automáticamente al importar el cURL/HAR de la licencia
 con `PRIME_DEBUG=1` para guardar `/data/prime_playback.json` y poder ajustar el
 parser.
 
+### Agente local de captura (recomendado para Prime/Disney/Max)
+
+El Chromium del contenedor **no tiene Widevine**, así que no puede arrancar el
+reproductor. La solución es `tools/agente_captura.py`, que corre en tu PC y usa
+**tu Chrome real**:
+
+1. El panel, al no poder capturar, deja una **petición de captura** y el trabajo
+   falla con un aviso claro.
+2. El agente consulta `GET /api/capturas/pendientes`, abre el capítulo con Chrome,
+   pulsa play y captura manifiesto/pistas y licencia.
+3. Envía todo a `POST /api/captura`; el panel guarda la captura **y reencola el
+   capítulo**, que se descarga solo.
+
+```bash
+python -m pip install playwright      # usa tu Chrome, no descarga navegadores
+python tools/agente_captura.py --api http://192.168.1.200:8090 --cookies prime.json --auto
+```
+
+Las capturas caducan a los 30 minutos; si expiran se vuelven a pedir.
+El agente admite `--perfil "C:\Users\PC\AppData\Local\Google\Chrome\User Data"`
+para usar tu sesión ya abierta (con Chrome cerrado).
+
 ### Automatización con navegador (Prime, Disney+, Max)
 
 Los reproductores generan manifiesto y licencia desde su JavaScript, con tokens

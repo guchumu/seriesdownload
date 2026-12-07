@@ -7,7 +7,7 @@ import shutil
 import uuid
 from pathlib import Path
 
-from . import db
+from . import applog, capturas, db
 
 YTDLP = os.environ.get("YTDLP_BIN") or shutil.which("yt-dlp") or "yt-dlp"
 
@@ -364,6 +364,15 @@ class Downloader:
             from . import browser_capture
 
             pagina = mpd_url[len("capture://"):]
+            previa = capturas.obtener(pagina)
+            if previa and (previa.get("media") or previa.get("manifest")):
+                if previa.get("license"):
+                    cfg["license_url"] = previa["license"]
+                if previa.get("media"):
+                    await self._run_drm_tracks(job, series, episode, platform,
+                                               previa["media"][:4], outdir, base, cfg=cfg)
+                    return
+                mpd_url = previa["manifest"]
             self._push(job_id, "Abriendo el reproductor para capturar manifiesto y licencia...")
             try:
                 cap = await asyncio.to_thread(
@@ -413,9 +422,29 @@ class Downloader:
         if (mpd_url or "").startswith("prime://"):
             from . import prime as prime_mod
 
+            gti = mpd_url[len("prime://"):]
+
+            # 1) ¿Hay captura del agente local?
+            capt = capturas.obtener(gti)
+            if capt:
+                self._push(job_id, "Usando captura del agente local")
+                if capt.get("license"):
+                    cfg["license_url"] = capt["license"]
+                    self._save_platform_cfg(platform, {"license_url": capt["license"]})
+                if capt.get("license_headers"):
+                    cfg["headers"] = {**cfg.get("headers", {}), **capt["license_headers"]}
+                if capt.get("media"):
+                    await self._run_drm_tracks(
+                        job, series, episode, platform, capt["media"][:4],
+                        outdir, base, cfg=cfg)
+                    return
+                if capt.get("manifest"):
+                    await self._run_drm(job, series, episode, platform,
+                                        capt["manifest"], outdir, base)
+                    return
+
             cfg = self._ensure_prime_device(platform, cfg)
             self._push(job_id, f"deviceID de Prime: {cfg['device_id'][:8]}...")
-            gti = mpd_url[len("prime://"):]
             self._push(job_id, "Pidiendo la reproduccion a Prime...")
             try:
                 pb = await asyncio.to_thread(prime_mod.playback, gti, cfg, cfg["cookies"])
@@ -430,7 +459,15 @@ class Downloader:
                         browser_capture.capturar, pagina,
                         cfg.get("cookies_raw") or cfg["cookies"])
                 except browser_capture.CaptureError:
-                    self._fail(job_id, ep_id, str(exc_playback))
+                    # Sin CDM en el contenedor no se puede reproducir: se pide
+                    # al agente local que capture con tu Chrome.
+                    capturas.pedir(gti, f"https://www.primevideo.com/detail/{gti}", ep_id)
+                    self._fail(
+                        job_id, ep_id,
+                        "Falta la captura de este capítulo (el navegador del servidor "
+                        "no tiene Widevine). Arranca el agente local: "
+                        "python agente_captura.py --api http://<panel>:8090 "
+                        "--cookies prime.json --auto")
                     return
                 if not capt.manifest and not capt.media:
                     self._fail(job_id, ep_id, str(exc_playback))

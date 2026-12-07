@@ -1,0 +1,287 @@
+#!/usr/bin/env python3
+"""Agente de captura para SerieDash (se ejecuta en tu PC, con tu Chrome).
+
+El contenedor no puede reproducir contenido con Widevine, así que este agente
+usa tu Chrome real (que sí lo tiene), abre los capítulos, pulsa play y captura
+manifiesto/pistas y la licencia. Después las envía al panel, que descarga solo.
+
+Requisitos (una vez, en el PC con Chrome):
+    python -m pip install playwright
+    # no hace falta "playwright install": usamos tu Chrome instalado
+
+Uso:
+    python agente_captura.py --api http://192.168.1.200:8090 --cookies prime.json --auto
+    python agente_captura.py --api http://192.168.1.200:8090 --cookies prime.json \
+        --capitulo https://www.primevideo.com/detail/amzn1.dv.gti... 
+
+Opciones:
+    --auto           procesa en bucle las capturas que pida el panel (Ctrl+C para salir)
+    --cookies FILE   cookies.txt o JSON exportado con la sesión iniciada
+    --perfil DIR     usar un perfil de Chrome ya logueado (alternativa a --cookies)
+    --token TOKEN    sólo si en Ajustes definiste debug_token
+    --visible        muestra la ventana de Chrome (por defecto sí se muestra)
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import re
+import sys
+import time
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import httpx
+
+UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/126.0 Safari/537.36")
+
+MANIFEST_HINTS = (".mpd", ".m3u8", "/dm/", "manifest")
+LICENSE_HINTS = ("license", "widevine", "obtain-license", "drm-proxy")
+MEDIA_HINTS = (".mp4", ".m4s", ".ts")
+
+
+# --------------------------------------------------------------------------
+# Cookies
+# --------------------------------------------------------------------------
+def leer_cookies(ruta: str) -> list[dict]:
+    if not ruta:
+        return []
+    texto = Path(ruta).expanduser().read_text("utf-8", "ignore").strip()
+    salida: list[dict] = []
+    if texto.startswith("[") or texto.startswith("{"):
+        datos = json.loads(texto)
+        items = datos.get("cookies") if isinstance(datos, dict) else datos
+        for c in items or []:
+            if not isinstance(c, dict) or not c.get("name"):
+                continue
+            dom = str(c.get("domain") or "").strip()
+            if not dom.startswith("."):
+                dom = "." + dom.lstrip(".")
+            salida.append({"name": c["name"], "value": str(c.get("value") or ""),
+                           "domain": dom or ".primevideo.com", "path": "/"})
+        return salida
+    for linea in texto.splitlines():
+        if not linea.strip() or linea.startswith("#"):
+            continue
+        partes = linea.split("\t")
+        if len(partes) >= 7:
+            dom = partes[0] if partes[0].startswith(".") else "." + partes[0].lstrip(".")
+            salida.append({"name": partes[5], "value": partes[6].strip(),
+                           "domain": dom, "path": "/"})
+    return salida
+
+
+# --------------------------------------------------------------------------
+# Captura con Chrome real
+# --------------------------------------------------------------------------
+async def capturar(url: str, cookies: list[dict], perfil: str | None,
+                   segundos: int = 25) -> dict:
+    from playwright.async_api import async_playwright
+
+    peticiones: list[dict] = []
+
+    async with async_playwright() as pw:
+        kwargs = {"headless": False}
+        if perfil:
+            contexto = await pw.chromium.launch_persistent_context(
+                perfil, channel="chrome", headless=False, locale="es-ES")
+            cerrar_contexto = True
+        else:
+            navegador = await pw.chromium.launch(
+                channel="chrome", headless=False,
+                args=["--autoplay-policy=no-user-gesture-required"])
+            contexto = await navegador.new_context(locale="es-ES", user_agent=UA)
+            cerrar_contexto = False
+            if cookies:
+                await contexto.add_cookies(cookies)
+
+        pagina = await contexto.new_page()
+
+        def guardar(req) -> None:
+            u = req.url
+            if any(k in u.lower() for k in MEDIA_HINTS + MANIFEST_HINTS + LICENSE_HINTS):
+                peticiones.append({"url": u, "headers": dict(req.headers or {})})
+
+        contexto.on("request", guardar)
+
+        print(f"  abriendo {url[:90]}")
+        await pagina.goto(url, wait_until="domcontentloaded", timeout=90_000)
+        await asyncio.sleep(3)
+
+        # Aceptar cookies y elegir perfil si aparece
+        for texto in ("Aceptar", "Acepto", "Accept", "Entendido"):
+            try:
+                b = pagina.get_by_role("button", name=texto, exact=False).first
+                if await b.count():
+                    await b.click(timeout=2000)
+                    break
+            except Exception:
+                continue
+        try:
+            cuerpo = (await pagina.evaluate("document.body.innerText"))[:2000]
+            if "Añadir perfil" in cuerpo or "PERFILES" in cuerpo:
+                for sel in ("a[href*='/profile']", "[class*='profile'] a", "li a"):
+                    try:
+                        e = pagina.locator(sel).first
+                        if await e.count():
+                            await e.click(timeout=4000)
+                            await asyncio.sleep(3)
+                            await pagina.goto(url, wait_until="domcontentloaded")
+                            break
+                    except Exception:
+                        continue
+        except Exception:
+            pass
+
+        # Pulsar reproducir (Prime usa data-testid; otros, botones de play)
+        pulsado = False
+        for sel in ("[data-testid='dp-atf-play-button']",
+                    "a[href*='autoplay=1']",
+                    "button:has-text('Reproducir')", "button:has-text('Play')",
+                    "[data-testid*='play' i]", ".playIcon", ".play-button"):
+            try:
+                el = pagina.locator(sel).first
+                if await el.count():
+                    await el.click(timeout=5000)
+                    print(f"  play pulsado con {sel}")
+                    pulsado = True
+                    break
+            except Exception:
+                continue
+        if not pulsado:
+            print("  no encontré el botón de play; intenta darle tú en la ventana")
+
+        # Esperar a que salgan pistas o licencia
+        for _ in range(max(6, segundos)):
+            await asyncio.sleep(2)
+            if any(any(k in p["url"].lower() for k in MEDIA_HINTS + MANIFEST_HINTS + LICENSE_HINTS)
+                   for p in peticiones):
+                # ya hay algo; esperar un poco más para pillar la licencia
+                await asyncio.sleep(4)
+                break
+
+        if not perfil:
+            await contexto.close()
+            await navegador.close()
+        else:
+            await contexto.close()
+
+    return resumir(url, peticiones)
+
+
+def resumir(url: str, peticiones: list[dict]) -> dict:
+    manifest = ""
+    license_url = ""
+    media: list[str] = []
+    license_headers: dict = {}
+
+    for p in peticiones:
+        u = p["url"]
+        low = u.lower().split("?", 1)[0]
+        if not manifest and any(k in u.lower() for k in MANIFEST_HINTS):
+            manifest = u
+        if not license_url and any(k in u.lower() for k in LICENSE_HINTS):
+            license_url = u
+            license_headers = {k: v for k, v in p["headers"].items()
+                               if k.lower() in ("authorization", "user-agent",
+                                                "referer", "origin", "content-type")}
+        if any(low.endswith(e) for e in MEDIA_HINTS):
+            if all(u.split("?", 1)[0] != m.split("?", 1)[0] for m in media):
+                media.append(u)
+
+    return {"manifest": manifest, "license": license_url, "media": media[:6],
+            "license_headers": license_headers, "url": url,
+            "peticiones": len(peticiones)}
+
+
+# --------------------------------------------------------------------------
+# Panel
+# --------------------------------------------------------------------------
+def api(base: str, token: str) -> httpx.Client:
+    cabeceras = {"x-debug-token": token} if token else {}
+    return httpx.Client(base_url=base.rstrip("/"), headers=cabeceras, timeout=30)
+
+
+def pendientes(cliente: httpx.Client) -> list[dict]:
+    r = cliente.get("/api/capturas/pendientes")
+    r.raise_for_status()
+    return r.json().get("tareas") or []
+
+
+def enviar(cliente: httpx.Client, target: str, payload: dict) -> dict:
+    r = cliente.post("/api/captura", json={"target": target, "payload": payload})
+    r.raise_for_status()
+    return r.json()
+
+
+def objetivo(url: str) -> str:
+    m = re.search(r"amzn1\.dv\.gti\.[0-9a-fA-F-]+", url)
+    return m.group(0) if m else url
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Agente de captura de SerieDash")
+    ap.add_argument("--api", required=True, help="URL del panel, ej. http://192.168.1.200:8090")
+    ap.add_argument("--cookies", help="cookies.txt o JSON con la sesión")
+    ap.add_argument("--perfil", help="perfil de Chrome ya logueado (cerrado)")
+    ap.add_argument("--token", default="", help="token si lo pusiste en Ajustes")
+    ap.add_argument("--capitulo", help="URL del capítulo a capturar (una vez)")
+    ap.add_argument("--auto", action="store_true", help="procesar pendientes en bucle")
+    ap.add_argument("--segundos", type=int, default=25)
+    args = ap.parse_args()
+
+    cookies = leer_cookies(args.cookies) if args.cookies else []
+    if not cookies and not args.perfil:
+        print("Aviso: sin --cookies ni --perfil; probablemente no haya sesión.")
+
+    cliente = api(args.api, args.token)
+
+    if args.capitulo:
+        print("Capturando", args.capitulo)
+        cap = asyncio.run(capturar(args.capitulo, cookies, args.perfil, args.segundos))
+        print("  manifiesto:", "sí" if cap["manifest"] else "no",
+              "| pistas:", len(cap["media"]), "| licencia:", "sí" if cap["license"] else "no")
+        if not (cap["manifest"] or cap["media"]):
+            print("  No se capturó nada. ¿Está la sesión iniciada y el vídeo reproduciendo?")
+            return 2
+        print("  enviado:", enviar(cliente, objetivo(args.capitulo), cap))
+        return 0
+
+    if not args.auto:
+        print("Nada que hacer: usa --capitulo URL o --auto")
+        return 1
+
+    print("Agente en marcha. Ctrl+C para salir.")
+    vistos: set[int] = set()
+    while True:
+        try:
+            tareas = pendientes(cliente)
+        except Exception as exc:
+            print("  no puedo consultar el panel:", exc)
+            time.sleep(10)
+            continue
+        for tarea in tareas:
+            if tarea["id"] in vistos:
+                continue
+            print(f"[{time.strftime('%H:%M:%S')}] capturando {tarea['url'][:80]}")
+            try:
+                cap = asyncio.run(capturar(tarea["url"], cookies, args.perfil, args.segundos))
+            except Exception as exc:
+                print("  fallo:", exc)
+                cliente.post("/api/captura/fallo",
+                             json={"id": tarea["id"], "error": str(exc)[:300]})
+                vistos.add(tarea["id"])
+                continue
+            if not (cap["manifest"] or cap["media"]):
+                print("  sin pistas; se reintentará en la próxima pasada")
+                continue
+            print("  enviado:", enviar(cliente, tarea["target"], cap))
+            vistos.add(tarea["id"])
+        time.sleep(5)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

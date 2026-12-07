@@ -73,3 +73,21 @@ CREATE TABLE IF NOT EXISTS events (
 
 CREATE INDEX IF NOT EXISTS idx_episodes_series ON episodes(series_id);
 CREATE INDEX IF NOT EXISTS idx_series_platform ON series(platform_key);
+
+-- Capturas obtenidas por el agente local (navegador con Widevine)
+CREATE TABLE IF NOT EXISTS captures (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  target      TEXT NOT NULL UNIQUE,   -- gti, playbackId o id del capitulo
+  payload     TEXT NOT NULL,          -- JSON con manifest/license/media/headers
+  created_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS capture_requests (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  target      TEXT NOT NULL,
+  url         TEXT NOT NULL,
+  episode_id  INTEGER,
+  status      TEXT NOT NULL DEFAULT 'pending',  -- pending | done | failed
+  error       TEXT,
+  created_at  TEXT NOT NULL
+);

@@ -15,6 +15,7 @@ from fastapi.templating import Jinja2Templates
 
 from . import applog
 from . import lab
+from . import capturas
 from . import cookies as cookies_mod
 from . import curlparse
 from . import harparse
@@ -24,7 +25,7 @@ from . import router
 from . import db, notify, plugins, scheduler, service
 from .downloader import downloader
 
-APP_VERSION = "2026-12-09.3"
+APP_VERSION = "2026-12-09.4"
 
 # Sirve para saber exactamente qué código corre en el contenedor, sin depender
 # del número de versión (que se olvida de subir).
@@ -668,6 +669,48 @@ async def debug_raw(name: str):
     if not ruta.is_file() or ruta.parent != applog.reports_dir():
         raise HTTPException(status_code=404, detail="No existe")
     return FileResponse(ruta)
+
+
+@app.get("/api/capturas/pendientes")
+async def api_capturas_pendientes(request: Request):
+    if not _debug_token_ok(request):
+        return JSONResponse({"ok": False, "error": "token requerido"}, status_code=401)
+    return JSONResponse({"ok": True, "tareas": capturas.pendientes()})
+
+
+@app.post("/api/captura")
+async def api_captura(request: Request):
+    """Recibe una captura del agente: {target, payload}."""
+    if not _debug_token_ok(request):
+        return JSONResponse({"ok": False, "error": "token requerido"}, status_code=401)
+    try:
+        datos = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": "JSON invalido"}, status_code=400)
+    target = str(datos.get("target") or "").strip()
+    payload = datos.get("payload") or {}
+    if not target or not isinstance(payload, dict):
+        return JSONResponse({"ok": False, "error": "faltan target o payload"}, status_code=400)
+
+    episodios = capturas.resolver(target, payload)
+    applog.log("info", f"Captura del agente: {target[:24]}… ({len(episodios)} episodios)")
+    reencolados = 0
+    for ep_id in episodios:
+        if service.enqueue_episode(ep_id):
+            reencolados += 1
+    return JSONResponse({"ok": True, "episodios": episodios, "reencolados": reencolados})
+
+
+@app.post("/api/captura/fallo")
+async def api_captura_fallo(request: Request):
+    if not _debug_token_ok(request):
+        return JSONResponse({"ok": False, "error": "token requerido"}, status_code=401)
+    try:
+        datos = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"ok": False}, status_code=400)
+    capturas.marcar(int(datos.get("id") or 0), "failed", str(datos.get("error") or ""))
+    return JSONResponse({"ok": True})
 
 
 @app.get("/api/debug")

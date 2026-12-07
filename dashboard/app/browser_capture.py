@@ -178,6 +178,34 @@ async def _capturar_async(url: str, cookies: str, segundos: float) -> Captura:
 
         await asyncio.sleep(2.5)
 
+        # 0) Selector de perfiles ("¿Quién está viendo?"): elegir el primero
+        try:
+            texto_perfiles = await pagina.evaluate(
+                "() => (document.body && document.body.innerText || '').slice(0, 1500)")
+            if any(clave in texto_perfiles for clave in
+                   ("PERFILES", "Añadir perfil", "Quién está viendo", "Who's watching")):
+                elegido = False
+                for selector in ("a[href*='/profile']", "[data-testid*='profile'] a",
+                                 "[class*='profile'] a", "li a", "a[role='link']"):
+                    try:
+                        enlace = pagina.locator(selector).first
+                        if await enlace.count():
+                            await enlace.click(timeout=4000)
+                            elegido = True
+                            cap.notas.append(f"perfil elegido con {selector}")
+                            break
+                    except Exception:  # noqa: BLE001
+                        continue
+                if elegido:
+                    await asyncio.sleep(3)
+                    try:
+                        await pagina.goto(url, wait_until="domcontentloaded", timeout=60_000)
+                        await asyncio.sleep(3)
+                    except Exception:  # noqa: BLE001
+                        pass
+        except Exception:  # noqa: BLE001
+            pass
+
         # 1) Aceptar avisos de cookies si aparecen
         for texto in ("Aceptar", "Acepto", "Accept", "Got it", "Entendido",
                       "Aceptar todo", "Aceptar todas"):
@@ -192,11 +220,12 @@ async def _capturar_async(url: str, cookies: str, segundos: float) -> Captura:
 
         # 2) Botón de reproducir: varios idiomas y estilos
         candidatos = [
-            "[data-testid*='play' i]", "[data-testid*='PlayButton']",
-            "button[aria-label*='eproducir' i]", "button[aria-label*='lay' i]",
-            "button[aria-label*='er' i]", ".play-button", ".playIcon",
-            "button:has-text('Reproducir')", "button:has-text('Ver')",
-            "button:has-text('Play')", "a:has-text('Reproducir')",
+            "[data-testid='dp-atf-play-button']",
+            "a[data-testid*='play' i]", "[data-testid*='playButton' i]",
+            "a[href*='autoplay=1']",
+            "button:has-text('Reproducir')", "a:has-text('Reproducir')",
+            "button:has-text('Play')", ".fbl-play-btn", ".play-button",
+            "[data-testid*='play' i]", "button[aria-label*='eproducir' i]",
         ]
         pulsado = False
         for selector in candidatos:
@@ -210,7 +239,13 @@ async def _capturar_async(url: str, cookies: str, segundos: float) -> Captura:
             except Exception:  # noqa: BLE001
                 continue
 
-        await asyncio.sleep(3)
+        # Esperar a que el reproductor arranque: hasta 30 s vigilando peticiones
+        for _ in range(15):
+            await asyncio.sleep(2)
+            if any(_parece(pet["url"], MANIFEST_HINTS) or _parece(pet["url"], MEDIA_HINTS)
+                   for pet in interesantes):
+                cap.notas.append("manifiesto/pistas detectadas")
+                break
 
         # 3) Si sigue sin haber <video>, intentar arrancar por JS
         try:
