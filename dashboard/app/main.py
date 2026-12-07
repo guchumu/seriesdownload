@@ -22,7 +22,7 @@ from . import router
 from . import db, notify, plugins, scheduler, service
 from .downloader import downloader
 
-APP_VERSION = "2026-12-08.2"
+APP_VERSION = "2026-12-08.3"
 
 BASE = Path(__file__).resolve().parent
 
@@ -286,6 +286,24 @@ async def api_queue():
 async def job_cancel(jid: int):
     downloader.cancel(jid)
     return back("/queue", msg="Cancelado")
+
+
+@app.post("/jobs/{jid}/retry")
+async def job_retry(jid: int):
+    ok = downloader.retry_job(jid)
+    return back("/queue", msg="A la cola" if ok else "", err="" if ok else "No se pudo reintentar")
+
+
+@app.post("/jobs/{jid}/delete")
+async def job_delete(jid: int):
+    ok = downloader.delete_job(jid)
+    return back("/queue", msg="Trabajo eliminado" if ok else "", err="" if ok else "No se pudo eliminar")
+
+
+@app.post("/queue/clear-cancelled")
+async def queue_clear_cancelled():
+    n = downloader.clear_cancelled()
+    return back("/queue", msg=f"{n} cancelados eliminados")
 
 
 @app.post("/queue/retry-errors")

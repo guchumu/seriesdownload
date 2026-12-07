@@ -74,6 +74,11 @@ class DashDrmPlugin(BasePlugin):
                 manifest = url
                 continue
             path = low.split("?", 1)[0]
+            # Prime sirve el DASH sin extensión: .../dm/3$<token>
+            if "/dm/" in path or ("vod-dash" in low and "no-ext" not in low):
+                if url not in medias:
+                    manifest = manifest or url
+                continue
             if any(path.endswith(ext) for ext in SUBS_HINTS) and url not in subs:
                 subs.append(url)
                 continue

@@ -137,7 +137,12 @@ class Downloader:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 - se refleja en la UI
-                self._fail(job["id"], job["episode_id"], f"Error interno: {exc}")
+                import traceback
+
+                detalle = f"{type(exc).__name__}: {exc}".strip()
+                applog.log("error", f"job {job['id']} excepcion {detalle}\n"
+                                    + traceback.format_exc()[:1500])
+                self._fail(job["id"], job["episode_id"], f"Error interno · {detalle}")
 
     def _claim(self) -> dict | None:
         with db.conn() as c:
@@ -929,18 +934,50 @@ class Downloader:
         db.log(f"Fallo al descargar: {message[:300]}", "error")
 
     def cancel(self, job_id: int) -> bool:
+        """Cancela un trabajo en cualquier estado y libera el capítulo."""
         job = db.one("SELECT * FROM jobs WHERE id=?", (job_id,))
         if not job:
             return False
-        if job["status"] == "pending":
-            self._set(job_id, "cancelled", error="Cancelado por el usuario")
-            db.x("UPDATE episodes SET status='new' WHERE id=?", (job["episode_id"],))
+        if job["status"] == "running":
+            self.cancelled.add(job_id)
+            proc = self.procs.get(job_id)
+            if proc:
+                proc.terminate()
             return True
-        self.cancelled.add(job_id)
-        proc = self.procs.get(job_id)
-        if proc:
-            proc.terminate()
+        self._set(job_id, "cancelled", error="Cancelado por el usuario")
+        db.x("UPDATE episodes SET status='new', updated_at=? WHERE id=? AND status!='done'",
+             (db.now(), job["episode_id"]))
         return True
+
+    def retry_job(self, job_id: int) -> bool:
+        """Devuelve un trabajo en error/cancelado a la cola."""
+        job = db.one("SELECT * FROM jobs WHERE id=?", (job_id,))
+        if not job or job["status"] not in ("error", "cancelled"):
+            return False
+        db.x("UPDATE jobs SET status='pending', progress=0, error=NULL, log=NULL,"
+             " started_at=NULL, finished_at=NULL, speed=NULL, eta=NULL WHERE id=?", (job_id,))
+        db.x("UPDATE episodes SET status='queued', updated_at=? WHERE id=?",
+             (db.now(), job["episode_id"]))
+        self.cancelled.discard(job_id)
+        return True
+
+    def delete_job(self, job_id: int) -> bool:
+        """Borra el trabajo de la cola (el capítulo queda pendiente de nuevo)."""
+        job = db.one("SELECT * FROM jobs WHERE id=?", (job_id,))
+        if not job:
+            return False
+        if job["status"] == "running":
+            self.cancel(job_id)
+        db.x("DELETE FROM jobs WHERE id=?", (job_id,))
+        db.x("UPDATE episodes SET status='new', updated_at=? WHERE id=? AND status!='done'",
+             (db.now(), job["episode_id"]))
+        return True
+
+    def clear_cancelled(self) -> int:
+        rows = db.q("SELECT id FROM jobs WHERE status='cancelled'")
+        for row in rows:
+            self.delete_job(row["id"])
+        return len(rows)
 
     def requeue_errors(self) -> int:
         rows = db.q("SELECT id, episode_id FROM jobs WHERE status='error'")

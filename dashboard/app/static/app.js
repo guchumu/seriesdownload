@@ -19,7 +19,11 @@
       <td><a href="/series/${j.series_id}">${j.series_title}</a><br><small class="dim">${j.platform_name}</small></td>
       <td>${title}<br><small class="dim">${name}</small></td>
       <td style="min-width:140px">${prog}</td>
-      <td><form class="inline" method="post" action="/jobs/${j.id}/cancel"><button class="small danger">Cancelar</button></form></td>`;
+      <td>${j.status === 'pending' || j.status === 'running'
+        ? `<form class="inline" method="post" action="/jobs/${j.id}/cancel"><button class="small danger">Cancelar</button></form>` : ''}
+        ${j.status === 'error' || j.status === 'cancelled'
+        ? `<form class="inline" method="post" action="/jobs/${j.id}/retry"><button class="small primary">Reintentar</button></form>` : ''}
+        <form class="inline" method="post" action="/jobs/${j.id}/delete"><button class="small">Borrar</button></form></td>`;
   }
 
   async function tick() {
