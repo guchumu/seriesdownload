@@ -379,6 +379,28 @@ class Downloader:
             pass
 
         # Capítulo del catálogo de Prime: se piden pistas y licencia ahora.
+        if (mpd_url or "").startswith("disney://"):
+            from . import disney as disney_mod
+
+            playback_id = mpd_url[len("disney://"):]
+            self._push(job_id, "Pidiendo la reproducción a Disney+...")
+            try:
+                pb = await asyncio.to_thread(disney_mod.playback, playback_id)
+            except disney_mod.DisneyError as exc:
+                self._fail(job_id, ep_id, str(exc))
+                return
+            mpd_url = pb.manifest
+            cfg["license_url"] = pb.license_url or cfg["license_url"]
+            cfg["service_cert_url"] = disney_mod.CERT
+            if pb.headers:
+                cfg["headers"] = {**cfg.get("headers", {}), **pb.headers}
+            self._save_platform_cfg(platform, {
+                "license_url": cfg["license_url"],
+                "service_cert_url": disney_mod.CERT,
+                "headers": cfg.get("headers", {}),
+            })
+            self._push(job_id, f"Disney+: {mpd_url[:60]}...")
+
         if (mpd_url or "").startswith("prime://"):
             from . import prime as prime_mod
 

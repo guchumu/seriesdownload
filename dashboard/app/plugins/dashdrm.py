@@ -118,6 +118,35 @@ class DashDrmPlugin(BasePlugin):
         low = clean.lower()
         es_cdn = any(c in low for c in CDN)
 
+        # Disney+: catálogo desde el JSON de explore capturado por el navegador.
+        if not es_cdn and "disneyplus.com" in low:
+            from .. import browser_capture, disney
+
+            try:
+                cuerpos = browser_capture._json_de_captura(url, self.cfg.get("cookie") or "")
+            except browser_capture.CaptureError as exc:
+                raise PluginError(str(exc)) from exc
+            titulo, poster, caps = "", "", []
+            for cuerpo in cuerpos:
+                t, po, lista = disney.catalogo_desde_json(cuerpo)
+                if lista:
+                    titulo, poster, caps = t or titulo, po or poster, lista
+                    break
+            if not caps:
+                raise PluginError(
+                    "No se han reconocido capítulos en la ficha de Disney+. "
+                    "Revisa el informe 'captura' en /debug.")
+            episodios = [
+                EpisodeInfo(season=c.season, number=c.number, title=c.title,
+                            url="disney://" + c.playback_id, external_id=c.item_id)
+                for c in caps
+            ]
+            ident = "disney:" + hashlib.sha1(url.encode()).hexdigest()[:16]
+            return SeriesInfo(external_id=ident, title=titulo or "Disney+",
+                              url=url, poster=poster,
+                              description=f"Catálogo Disney+ ({len(episodios)} capítulos).",
+                              episodes=episodios)
+
         # Disney+ / Max: el catalogo se captura con el navegador.
         if not es_cdn and any(h in low for h in ("disneyplus.com", "max.com", "hbomax.com")):
             from .. import browser_capture
