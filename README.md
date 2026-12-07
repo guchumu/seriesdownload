@@ -18,6 +18,35 @@ docker compose up -d --build
 Luego abre `http://localhost:8080` y añade tus series. Detalles de configuración,
 cookies, DRM y plataformas en [dashboard/README.md](dashboard/README.md).
 
+## Despliegue con git (push / pull)
+
+Lo que **sí** viaja en el repositorio: código, Dockerfile, compose, plantilla de
+configuración. Lo que **no**: CDM, cookies y base de datos.
+
+```bash
+# primera vez en cada equipo
+git clone <tu-repo>
+cd seriesdownload
+mkdir -p cdms            # copia aquí client_id.bin + private_key.pem (o device.wvd)
+cp dashboard/.env.example dashboard/.env
+cp dashboard/config/seed.example.json dashboard/config/seed.json   # rellena URLs
+cd dashboard && docker compose up -d --build
+```
+
+```bash
+# actualizar tras un push
+git pull
+cd dashboard && docker compose up -d --build   # solo si cambió código
+```
+
+- `cdms/` y `data/` están en `.gitignore`: **nunca** se suben. Si algún día ves
+  `client_id.bin` en `git status`, para y bórralo del índice.
+- `dashboard/config/seed.json` tampoco se sube: ahí van tus URLs de licencia y
+  `deviceID`. La plantilla sí, para saber el formato.
+- Tras un `pull`, la semilla no pisa lo que hayas cambiado en Ajustes.
+- Para llevar cookies y base de datos a otro equipo, copia `dashboard/data/` a
+  mano (o vuelve a subir las cookies): son secretos de sesión.
+
 ## Modo local (sin Docker)
 
 ```bash
