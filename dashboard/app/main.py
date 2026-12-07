@@ -729,6 +729,17 @@ async def lab_catalogo(request: Request):
                   jobs=[])
 
 
+@app.post("/lab/selftest", response_class=HTMLResponse)
+async def lab_selftest(request: Request):
+    try:
+        res = await asyncio.to_thread(lab.autotest)
+    except Exception as exc:  # noqa: BLE001
+        res = lab.Resultado(False, "Autotest", [{"k": "Error", "v": str(exc)[:300]}])
+    return render(request, "lab.html", resultado=res,
+                  plataformas=db.q("SELECT * FROM platforms WHERE plugin='dashdrm' ORDER BY name"),
+                  jobs=[])
+
+
 @app.post("/lab/descarga")
 async def lab_descarga(request: Request):
     form = await request.form()
