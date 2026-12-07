@@ -599,7 +599,17 @@ async def debug_page(request: Request, msg: str = ""):
 
                 nombres = sorted({n for _d, n, _v in cookies_mod.parse(
                     ruta.read_text("utf-8", "ignore"))})
+        from .downloader import downloader as _dl
+
+        try:
+            motor = _dl._drm_config(row)
+            motor_n = len([x for x in (motor.get("cookies_raw") or "").split(";") if "=" in x])
+            motor_txt = f"crudo {len(motor.get('cookies_raw') or '')} car."
+        except Exception:  # noqa: BLE001
+            motor_n, motor_txt = 0, "error"
         plat.append({
+            "cookies_motor": motor_n,
+            "cookies_motor_txt": motor_txt,
             "key": row["key"],
             "name": row["name"],
             "license": bool(cfg.get("license_url")),

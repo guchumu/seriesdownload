@@ -21,7 +21,8 @@
           <td>{{ "sí" if p.license else "no" }}</td>
           <td>{{ "sí" if p.device else "no" }}</td>
           <td>{{ "sí" if p.cert else "no" }}</td>
-          <td><small>{{ p.cookies_file }}<br>{{ p.cookies_nombres|join(", ") if p.cookies_nombres else "sin cookies" }}</small></td>
+          <td><small>{{ p.cookies_file }}<br>{{ p.cookies_nombres|join(", ") if p.cookies_nombres else "sin cookies" }}<br>
+            motor: {{ p.cookies_motor }} ({{ p.cookies_motor_txt }})</small></td>
         </tr>
       {% endfor %}
       </tbody>

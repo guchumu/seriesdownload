@@ -325,17 +325,24 @@ class Downloader:
             headers = raw_headers
 
         cookies = ""
+        cookies_raw = ""
         path = self._cookie_file_for(platform, cfg)
         if path is not None:
-            cookies = drm.parse_cookie_text(path.read_text("utf-8", "ignore"))
+            try:
+                cookies_raw = path.read_text("utf-8", "ignore")
+            except OSError:
+                cookies_raw = ""
+            cookies = drm.parse_cookie_text(cookies_raw)
         if not cookies and (cfg.get("cookie") or "").strip():
             cookies = drm.parse_cookie_text(cfg["cookie"])
+            cookies_raw = cookies_raw or cfg["cookie"]
 
         return {
             "license_url": (cfg.get("license_url") or "").strip(),
             "pssh": (cfg.get("pssh") or "").strip(),
             "headers": headers,
             "cookies": cookies,
+            "cookies_raw": cookies_raw,
             "service_cert_url": (cfg.get("service_cert_url") or "").strip(),
             "device_id": (cfg.get("device_id") or "").strip(),
             "device_type_id": (cfg.get("device_type_id") or "").strip(),
@@ -359,7 +366,9 @@ class Downloader:
             pagina = mpd_url[len("capture://"):]
             self._push(job_id, "Abriendo el reproductor para capturar manifiesto y licencia...")
             try:
-                cap = await asyncio.to_thread(browser_capture.capturar, pagina, cfg["cookies"])
+                cap = await asyncio.to_thread(
+                    browser_capture.capturar, pagina,
+                    cfg.get("cookies_raw") or cfg["cookies"])
             except browser_capture.CaptureError as exc:
                 self._fail(job_id, ep_id, str(exc))
                 return
@@ -417,8 +426,9 @@ class Downloader:
                 pagina = f"https://www.primevideo.com/detail/{gti}"
                 self._push(job_id, "La API de Prime falló; probando captura con navegador...")
                 try:
-                    capt = await asyncio.to_thread(browser_capture.capturar, pagina,
-                                                   cfg["cookies"])
+                    capt = await asyncio.to_thread(
+                        browser_capture.capturar, pagina,
+                        cfg.get("cookies_raw") or cfg["cookies"])
                 except browser_capture.CaptureError:
                     self._fail(job_id, ep_id, str(exc_playback))
                     return
