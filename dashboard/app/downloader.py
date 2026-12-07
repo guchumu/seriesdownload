@@ -293,8 +293,9 @@ class Downloader:
 
         if not cfg["license_url"]:
             self._fail(job_id, ep_id,
-                       "Falta la URL de licencias. Ajustes > Plataformas > "
-                       "Netflix / Prime > URL de licencias.")
+                       f"Falta la URL de licencias en la plataforma "
+                       f"'{platform.get('name') or platform['key']}'. "
+                       f"Ajustes > esa plataforma > URL del servidor de licencias.")
             return
 
         # 1) Manifiesto y claves
@@ -456,9 +457,15 @@ class Downloader:
         encrypted = [path for path in descargados if _is_encrypted(path)]
         if encrypted:
             if not cfg["license_url"]:
-                self._fail(job_id, ep_id,
-                           "El contenido va cifrado y falta la URL de licencias. "
-                           "Ajustes > Plataformas > URL de licencias (o importa el HAR).")
+                limpio = [path for path in descargados if not _is_encrypted(path)]
+                self._finish_cancel(job_id, ep_id, *limpio)
+                self._set(job_id, "error",
+                          f"Falta la URL de licencias en la plataforma "
+                          f"'{platform.get('name') or platform['key']}'. "
+                          f"Ajustes > esa plataforma > URL del servidor de licencias "
+                          f"(o Importar HAR / Importar cURL).")
+                db.x("UPDATE episodes SET status='error', updated_at=? WHERE id=?",
+                     (db.now(), ep_id))
                 return
             try:
                 pssh = drm.pssh_from_mp4(encrypted[0].read_bytes()[:8 * 1024 * 1024])

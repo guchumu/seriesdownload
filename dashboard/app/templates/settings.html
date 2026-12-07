@@ -48,7 +48,13 @@
           <span class="plat-name">{{ p.name }}</span>
           <span class="badge {{ 'tracked' if p.kind == 'track' else 'new' }}">{{ 'seguimiento' if p.kind == 'track' else 'descarga' }}</span>
           {% if p.cookies_n %}<span class="pill">{{ p.cookies_n }} cookies</span>{% endif %}
-          {% if p.config.get('license_url') %}<span class="pill">licencia ok</span>{% endif %}
+          {% if p.plugin == 'dashdrm' %}
+            {% if p.config.get('license_url') %}
+              <span class="pill" style="color:#7ee79b">licencia ok</span>
+            {% else %}
+              <span class="pill" style="color:#ffb9bd">falta licencia</span>
+            {% endif %}
+          {% endif %}
         </summary>
         <div class="plat-body">
         {% if p.kind == 'download' %}
