@@ -1,0 +1,278 @@
+# SerieDash
+
+Panel web para gestionar series de varias plataformas: catálogo, suscripciones,
+comprobación semanal de capítulos nuevos y cola de descargas con progreso en vivo.
+
+- Backend: FastAPI + SQLite + APScheduler.
+- Descargas: `yt-dlp` + `ffmpeg` dentro del contenedor.
+- UI: HTML server-side + un poco de JS para refrescar la cola. Sin build de Node.
+
+## Arranque (Windows + Docker Desktop)
+
+```powershell
+cd dashboard
+docker compose up -d --build
+```
+
+Abre `http://localhost:8090`. Los datos quedan en `dashboard/data` (base de datos,
+cookies y series descargadas).
+
+Para actualizar yt-dlp cuando una plataforma cambie:
+
+```powershell
+docker compose build --no-cache
+docker compose up -d
+```
+
+## Primeros pasos
+
+1. **Atresplayer**: doble clic en `exportar_cookies.bat` (junto a
+   `iniciar.bat`), elige el navegador y listo: deja
+   `data/cookies/atresplayer.txt`. La app lo detecta sola, sin configuración.
+   Alternativa sin scripts: exporta con la extensión *Get cookies.txt LOCALLY* y
+   súbelo en *Ajustes → Plataformas → Atresplayer → Subir cookies*. Sin cookies
+   el catálogo se lista, pero la descarga falla con aviso.
+2. **Añadir serie**: pega la URL de la serie, temporada o capítulo (Atresplayer) o
+   de la ficha del programa (RTVE). El plugin enumera temporadas y capítulos.
+3. **Perfil**: calidad (480/720/1080), audio, subtítulos y temporada de inicio.
+4. **Cola**: al añadir una serie no se descarga nada (el catálogo puede ser
+   enorme). Pulsa *Descargar pendientes* en la ficha, o espera: la comprobación
+   semanal encola solo los capítulos que aparezcan a partir de ese momento.
+5. **Semanal**: por defecto lunes a las 04:00 (Europe/Madrid). Se cambia en
+   Ajustes con un cron de 5 campos. Cada pasada compara la lista remota con la
+   base de datos y encola solo lo nuevo.
+
+## Cookies paso a paso
+
+`exportar_cookies.bat` usa `yt-dlp` para leer el perfil por defecto del navegador
+y filtra solo las cookies de `atresplayer.com`:
+
+- Descarga `yt-dlp.exe` a `tools\` la primera vez (necesita internet).
+- Pregunta el navegador: Chrome, Edge, Firefox, Brave, Opera o Vivaldi.
+- Escribe `data/cookies/atresplayer.txt` y muestra cuántas cookies ha guardado.
+- No hay que reiniciar el contenedor: el archivo está montado.
+
+También vale un **JSON exportado con Cookie-Editor** (`www.atresplayer.com_cookies.json`
+o similar): súbelo en *Ajustes → Plataformas → Atresplayer → Subir cookies* y la
+app lo detecta igual. Formatos aceptados: `cookies.txt` (Netscape) y JSON de
+Cookie-Editor/EditThisCookie.
+
+También puedes subir cookies de **cualquier** plataforma (Netflix, Amazon, Disney+…)
+desde Ajustes: se guardan y se muestra cuántas hay, útil para pruebas. Ojo: en las
+de solo seguimiento no habilitan descarga, solo se almacenan.
+
+Si falla con "database is locked", cierra el navegador y repite. En Chrome/Edge
+127+ el cifrado *App-Bound* puede impedir la lectura: usa Firefox o la extensión.
+
+## Elegir qué descargar
+
+En la ficha de cada serie, marca los capítulos (o la temporada entera) y pulsa
+*Descargar seleccionados*. También hay *Descargar pendientes* para todo lo que
+falte, y por capítulo suelto. Nada se encola solo al añadir la serie.
+
+El puerto por defecto es 8090. Si está ocupado:
+
+```powershell
+set SERIEDASH_PORT=8095
+iniciar.bat
+```
+
+## Descargados y emisiones
+
+- **Copiar URL**: botón en la biblioteca y en la ficha de serie; copia al portapapeles
+  la URL de la plataforma (Atresplayer, RTVE, TVmaze...).
+- **Marcar descargado**: en la ficha (columna *Descargado*) o desde el listado
+  *Pendientes*. Sirve para capítulos que bajaste por fuera: la app no vuelve a
+  contarlos como pendientes.
+- **Pendientes** (`/pendientes`): todos los capítulos ya emitidos o disponibles que
+  no están descargados ni marcados. Los de fecha futura quedan fuera y en la ficha
+  salen con la etiqueta *próximo*.
+- Un capítulo descargado por la app queda marcado solo; su marca no se puede quitar
+  (el archivo existe).
+
+## Notificaciones
+
+Ajustes → *Notificaciones Telegram*: token del bot y chat ID. El cron envía un
+mensaje con la lista de capítulos nuevos de cada serie (también de las de solo
+seguimiento como Netflix o Disney+). Hay botón de prueba.
+
+## Plataformas
+
+| Plataforma | Modo | Qué hace |
+|---|---|---|
+| Atresplayer | descarga | API pública + cookies para resolver el HLS |
+| RTVE Play | descarga | yt-dlp enumera el programa y descarga |
+| Mitele | descarga | vía yt-dlp (pega la URL del capítulo o del programa) |
+| Netflix, Disney+, Max, Amazon Prime Video, Apple TV+, Filmin, Movistar Plus+, SkyShowtime | seguimiento | metadatos y fechas vía TVmaze; **no descarga** |
+
+Amazon aparece como *Amazon Prime Video*. Netflix, Disney+, Max, Prime Video, Apple TV+, Filmin, Movistar y SkyShowtime usan DRM (Widevine). Esta app no lo rompe ni lo
+automatiza: para esas plataformas marca los capítulos como *emitidos*, te avisa y
+te enlaza a la plataforma. La descarga automática está pensada para plataformas
+que publican HLS/MP4 accesible.
+
+## Añadir una plataforma
+
+Dos pasos:
+
+1. Crea `app/plugins/miplataforma.py` con una clase que herede de `BasePlugin` e
+   implemente `browse(url)` (devuelve `SeriesInfo` con sus `EpisodeInfo`) y, si
+   aplica, `resolve(series, episode)` (devuelve la URL que entiende yt-dlp).
+2. Regístrala en `app/plugins/__init__.py` y añade la fila en `PLATFORMS` de
+   `app/db.py`.
+
+El resto (BD, cola, perfiles, UI, cron) es automático.
+
+## Estructura
+
+```
+dashboard/
+  app/
+    main.py          rutas y vistas
+    service.py       alta de series, diff de capítulos, cola
+    downloader.py    workers y progreso
+    scheduler.py     cron semanal
+    db.py            SQLite + semillas
+    plugins/         atresplayer, ytdlp, tvmaze
+    templates/       UI
+  data/              volumen (app.db, cookies/, Series/)
+```
+
+Salida de descargas:
+
+```
+data/Series/<plataforma>/<serie>/S01/S01E01.mp4
+data/Series/<plataforma>/<serie>/S01/S01E01.es.vtt
+```
+
+## API rápida
+
+- `GET /api/queue` — cola y contadores en JSON.
+- `GET /health` — estado.
+- `POST /check-all` — lanza la comprobación de todas las series.
+
+## Notas
+
+- Sin autenticación: pensado para LAN. Si lo expones fuera, ponle un proxy con
+  basic auth o Tailscale.
+- La cola sobrevive a reinicios: los trabajos a medias vuelven a `pending` y
+  yt-dlp reanuda los `.part`.
+- Si una plataforma cambia su web, el fallo aparece en la cola con el mensaje de
+  yt-dlp y el capítulo queda en `error` para reintentar.
+
+## DASH con DRM (Prime Video, Disney+ y cualquier plataforma con MPD)
+
+Estas plataformas no las puede bajar `yt-dlp`: el vídeo va cifrado con Widevine.
+El panel trae su propio camino:
+
+1. **CDM**: deja `device.wvd` o la pareja `client_id.bin` + `private_key.pem` en
+   `cdms/` (raíz del repo) o define `CDM_DIR`. Sin CDM válido no hay claves.
+2. **Ajustes → Plataformas → la que corresponda (Prime Video, Disney+ o genérica)**:
+   - *URL de licencias* (obligatoria): la del servidor Widevine de la plataforma.
+   - *PSSH* (opcional): solo si el manifiesto no lo trae.
+   - *Cabeceras extra* (opcional): JSON con `Authorization`/`X-…` si la licencia
+     los exige.
+   - *Cookies*: sube el `cookies.txt` de tu sesión (formato Netscape o JSON).
+3. **Añadir**: pega la URL del manifiesto `.mpd` del capítulo. Ponle nombre con un
+   fragmento: `https://…/manifest.mpd#Mi serie T1E1`.
+4. **Descargar** el capítulo desde su ficha. La cola muestra el progreso real.
+
+Qué hace por dentro:
+
+- Baja el MPD y saca el PSSH (base64 o `default_KID`).
+- Pide el challenge a la licencia con tus cookies/cabeceras y obtiene las claves
+  con `pywidevine`.
+- Descarga init + segmentos **conservando el cifrado** (`app/dash.py`): ffmpeg
+  descarta las cajas `senc/tenc` al remuxear y el resultado ya no se puede
+  descifrar.
+- Descifra pista a pista con ffmpeg (clave a clave, comprobando que el vídeo
+  decodifica) y `mp4decrypt` como respaldo, y une vídeo+audio en MP4.
+
+### Cómo usarlo con cualquier plataforma (flujo general)
+
+El panel no adivina nada: necesita **manifiesto** y **licencia**. Se capturan una
+vez por capítulo y se pegan; el resto es automático.
+
+1. **Cookies**: Ajustes → plataforma → subir `cookies.txt` o JSON. Verás
+   «N de dominio».
+2. **Licencia (automático)**: reproduce 30 s el capítulo, en Red haz clic derecho
+   → *Save all as HAR with content*, y en Ajustes → plataforma → **Importar HAR**.
+   El panel detecta licencia, cabeceras, cookies y el manifiesto, y te deja el
+   formulario de alta prerelleno. Si prefieres ir a mano, también acepta el
+   *Copy as cURL* de la petición de licencia.
+3. **Manifiesto**: filtra `mpd` (o `nflxvideo`, `manifest`), copia la URL del
+   `.mpd` y pégala en *Añadir* con nombre: `<url>#Mi serie T1E1`.
+4. **Descargar** desde la ficha del capítulo.
+
+Plataformas DRM incluidas, cada una con su configuración independiente:
+
+- *Prime Video (DASH con DRM)*
+- *Disney+ (DASH con DRM)*
+- *DRM genérico (DASH)* para cualquier otra que exponga MPD + licencia
+
+### Catálogo automático de Prime
+
+Pega en *Añadir* la URL de la ficha (`https://www.primevideo.com/detail/amzn1.dv.gti…`)
+y el panel lista temporada, capítulos y sus títulos. Sale de la página pública de
+Prime (`dv-web-page-hydration-data`), sin cookies.
+
+Los capítulos quedan creados **sin URL de reproducción**: el manifiesto y las
+pistas se piden al reproducir y llevan token de sesión. Para bajarlos hay que
+importar el HAR/tracks de ese capítulo (ver abajo).
+
+### Pistas MP4 directas (así sirve Prime)
+
+Prime no siempre entrega un `.mpd`: el reproductor pide pistas sueltas
+(`..._video_6.mp4`, `..._audio_1.mp4`) ya cifradas con CENC. El panel las acepta
+también:
+
+- Pega una o varias URLs de pista separadas por espacios, con `#Titulo` al final.
+- Descarga cada pista, **saca el PSSH del propio MP4** (elige el de Widevine,
+  porque estos ficheros suelen traer PlayReady y Widevine juntos), pide las
+  claves, descifra y une vídeo+audio.
+- Hace falta la URL de licencias, igual que con un `.mpd`.
+
+**Netflix no entra por aquí**: su reproductor usa MSL, donde manifiesto y licencia
+viajan juntos y cifrados en `licensedmanifest`, así que no existe una URL `.mpd`
+que copiar. Para Netflix hace falta un cliente MSL aparte.
+
+### Diagnóstico sin el panel
+
+```bash
+# dentro del contenedor
+docker exec -it seriedash python tools/drm_doctor.py \
+  --mpd "<url .mpd>" --license "<url licencias>" \
+  --cookies /data/cookies/prime.txt --download /data/prueba
+```
+
+También acepta los cURL pegados tal cual:
+
+```bash
+docker exec -it seriedash python tools/drm_doctor.py \
+  --mpd-curl "curl 'https://…/manifest.mpd?…'" \
+  --license-curl "curl 'https://…/license' -H 'Cookie: …'"
+```
+
+Comprueba CDM → manifiesto → PSSH → licencia → claves y, con `--download`, baja y
+descifra el capítulo. Es la forma rápida de ver si el fallo es de cookies, de
+región o de CDM.
+
+### Límites reales
+
+- L3 da máximo 720p/1080p según título; 4K requiere L1 (hardware).
+- Las URLs `.mpd` y las licencias caducan: si falla con 403, vuelve a copiarlas.
+- Si la licencia devuelve 400/403, revisa cookies, cabeceras y que el CDM no esté
+  bloqueado por la plataforma.
+
+## Tamaño del proyecto
+
+El código pesa menos de 1 MB; lo grande son los binarios y el entorno local:
+
+| Ruta | Tamaño | Qué es |
+|---|---|---|
+| `.venv/` | ~85 MB | dependencias de Python para ejecutar sin Docker |
+| `tools/ffmpeg` | 77 MB | ffmpeg estático para macOS |
+| `tools/mp4decrypt` | 1,8 MB | Bento4, descifrado CENC |
+| `app/`, `docs/`, `data/` | < 1 MB | código y datos |
+
+Si usas **Docker**, puedes borrar `.venv/` y `tools/ffmpeg` + `tools/mp4decrypt`:
+la imagen ya trae `ffmpeg` y `mp4decrypt`, y el panel los busca en el `PATH`.

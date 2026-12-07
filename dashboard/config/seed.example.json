@@ -1,0 +1,16 @@
+{
+  "_comentario": "Copia este archivo como config/seed.json. No metas cookies ni CDM aqui.",
+  "platforms": {
+    "primedrm": {
+      "license_url": "https://atv-ps-eu.primevideo.com/playback/drm-vod/GetWidevineLicense?deviceID=...",
+      "device_id": "1b0ad319-0e99-49be-95c3-31dc408477e4",
+      "device_type_id": "AOAGZA014O5RE",
+      "marketplace_id": "A3K6Y4MI8GDYMT"
+    }
+  },
+  "settings": {
+    "quality": "1080",
+    "audio": "es",
+    "subs": "es"
+  }
+}

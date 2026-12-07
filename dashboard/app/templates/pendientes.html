@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Emitidos sin descargar · SerieDash{% endblock %}
+{% block content %}
+<div class="row" style="justify-content:space-between">
+  <h1>Emitidos sin descargar</h1>
+  <span class="pill"><span id="pend-total">{{ eps|length }}</span> capítulos</span>
+</div>
+<p class="dim">Capítulos ya emitidos (o disponibles) sin marca de descarga. Los de fecha futura no aparecen.</p>
+
+{% if eps %}
+<div class="actions">
+  <button type="button" class="primary" data-bulk-mark="/pendientes/marcar" data-bulk-source="#pend-form" data-remove-rows="1">
+    Marcar seleccionados como descargados
+  </button>
+</div>
+<form id="pend-form">
+<table>
+  <thead>
+    <tr>
+      <th style="width:34px"><input type="checkbox" data-check-all="#pend-form" title="Seleccionar todos"></th>
+      <th>Serie</th><th>Plataforma</th><th>Cap.</th><th>Título</th><th>Emisión</th><th style="width:120px"></th>
+    </tr>
+  </thead>
+  <tbody>
+  {% for e in eps %}
+    <tr data-ep="{{ e.id }}">
+      <td><input type="checkbox" name="ep" value="{{ e.id }}"></td>
+      <td><a href="/series/{{ e.series_id }}">{{ e.series_title }}</a></td>
+      <td><span class="pill">{{ e.platform_name }}</span></td>
+      <td>T{{ "%02d"|format(e.season) }}E{{ "%02d"|format(e.number) }}</td>
+      <td>{{ e.title }}</td>
+      <td>{{ e.air_date or "disponible" }}</td>
+      <td>
+        <form class="inline" data-ajax-got data-remove-row="1" method="post" action="/episodes/{{ e.id }}/got">
+          <input type="hidden" name="got" value="1">
+          <input type="hidden" name="next" value="/pendientes">
+          <button class="small primary">Marcar</button>
+        </form>
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</form>
+{% else %}
+<div class="empty">Nada pendiente. Todo lo emitido está marcado como descargado.</div>
+{% endif %}
+{% endblock %}

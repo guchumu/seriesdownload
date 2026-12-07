@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Cola · SerieDash{% endblock %}
+{% block content %}
+<div class="row" style="justify-content:space-between">
+  <h1>Cola de descargas</h1>
+  <form method="post" action="/queue/retry-errors"><button>Reintentar errores</button></form>
+</div>
+
+<div id="queue-summary" class="dim" style="margin-bottom:.6rem"></div>
+
+<div class="card">
+  <table>
+    <thead><tr><th>Estado</th><th>Serie</th><th>Capítulo</th><th>Progreso</th><th></th></tr></thead>
+    <tbody id="jobs-body">
+      {% for j in queue %}
+        <tr>
+          <td><span class="badge {{ j.status }}">{{ j.status }}</span></td>
+          <td><a href="/series/{{ j.series_id }}">{{ j.series_title }}</a><br><small class="dim">{{ j.platform_name }}</small></td>
+          <td>T{{ "%02d"|format(j.season) }}E{{ "%02d"|format(j.number) }}<br><small class="dim">{{ j.episode_title }}</small></td>
+          <td>{% if j.status == 'running' %}{{ "%.1f"|format(j.progress) }}%{% elif j.status == 'error' %}<small class="dim">{{ (j.error or "")[:120] }}</small>{% endif %}</td>
+          <td><form class="inline" method="post" action="/jobs/{{ j.id }}/cancel"><button class="small danger">Cancelar</button></form></td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<p class="dim" style="margin-top:.8rem">La tabla se refresca sola cada 2 segundos.</p>
+{% endblock %}

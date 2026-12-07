@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Panel · SerieDash{% endblock %}
+{% block content %}
+<h1>Panel</h1>
+
+<div class="grid c4" style="margin-bottom:1rem">
+  <div class="card"><div class="dim">Series</div><div class="kpi">{{ stats.series or 0 }}</div></div>
+  <div class="card"><a href="/pendientes" class="dim">Emitidos sin bajar</a><div class="kpi warn">{{ stats.aired_pending or 0 }}</div></div>
+  <div class="card"><div class="dim">Descargados</div><div class="kpi ok">{{ stats.done or 0 }}</div></div>
+  <div class="card"><div class="dim">Errores</div><div class="kpi err">{{ stats.errors or 0 }}</div></div>
+</div>
+
+<div class="row">
+  <p class="dim" style="margin:0">Próxima comprobación automática: <b>{{ next_run or "sin programar" }}</b> · <a href="/settings">cambiar</a></p>
+  <form method="post" action="/check-all"><button class="small">Comprobar todo ahora</button></form>
+</div>
+
+<div class="grid c2" style="margin-top:1rem">
+  <div class="card">
+    <h2>Cola</h2>
+    <div id="queue-summary" class="dim" style="margin-bottom:.6rem"></div>
+    <table>
+      <thead><tr><th>Estado</th><th>Serie</th><th>Capítulo</th><th>Progreso</th><th></th></tr></thead>
+      <tbody id="jobs-body"></tbody>
+    </table>
+    <p style="margin-top:.6rem"><a href="/queue">Ver cola completa</a></p>
+  </div>
+
+  <div class="card">
+    <h2>Actividad</h2>
+    {% if events %}
+      {% for e in events %}
+        <div style="padding:.35rem 0;border-bottom:1px solid var(--line)">
+          <span class="badge {{ 'done' if e.level=='ok' else 'error' if e.level=='error' else 'new' }}">{{ e.level }}</span>
+          {% if e.link %}<a href="{{ e.link }}">{{ e.message }}</a>{% else %}{{ e.message }}{% endif %}
+          <div class="dim"><small>{{ e.ts }}</small></div>
+        </div>
+      {% endfor %}
+    {% else %}
+      <div class="empty">Sin actividad todavía.</div>
+    {% endif %}
+  </div>
+</div>
+
+<h2 style="margin-top:1.4rem">Últimas series</h2>
+{% if series %}
+<table>
+  <thead><tr><th>Serie</th><th>Plataforma</th><th>Progreso</th><th></th></tr></thead>
+  <tbody>
+  {% for s in series %}
+    <tr>
+      <td><a href="/series/{{ s.id }}">{{ s.title }}</a></td>
+      <td><span class="pill">{{ s.platform_name }}</span></td>
+      <td>{{ s.done }}/{{ s.total }}
+        {% if s.platform_kind == 'track' %}<span class="badge tracked">seguimiento</span>{% endif %}
+      </td>
+      <td><a href="/series/{{ s.id }}">abrir</a></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<div class="empty">Aún no hay series. <a href="/add">Añade la primera</a>.</div>
+{% endif %}
+{% endblock %}

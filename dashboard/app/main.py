@@ -1,0 +1,552 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from datetime import date
+from urllib.parse import quote
+from pathlib import Path
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, File, Request, UploadFile
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+
+from . import cookies as cookies_mod
+from . import curlparse
+from . import harparse
+from . import prime
+from . import db, notify, plugins, scheduler, service
+from .downloader import downloader
+
+APP_VERSION = "2026-12-07.5"
+
+BASE = Path(__file__).resolve().parent
+
+# Dominio orientativo de cada plataforma, solo para avisar si el fichero no pega.
+COOKIE_DOMAIN = {
+    "atresplayer": ["atresplayer.com"],
+    "rtve": ["rtve.es"],
+    "mitele": ["mitele.es"],
+    "netflix": ["netflix.com"],
+    "prime": ["primevideo.com", "amazon."],
+    "disney": ["disneyplus.com", "bamgrid.com"],
+    "hbo": ["max.com", "hbomax.com"],
+    "appletv": ["apple.com"],
+    "filmin": ["filmin.es"],
+    "movistar": ["movistar"],
+    "skyshowtime": ["skyshowtime.com"],
+    "primedrm": ["primevideo.com", "amazon."],
+    "disneydrm": ["disneyplus.com", "bamgrid.com"],
+}
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    db.init()
+    await downloader.start()
+    scheduler.configure()
+    db.log("Dashboard iniciado")
+    yield
+    await downloader.stop()
+
+
+app = FastAPI(title="SerieDash", lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
+templates = Jinja2Templates(directory=str(BASE / "templates"))
+
+
+def render(request: Request, name: str, **ctx) -> HTMLResponse:
+    base = {
+        "request": request,
+        "stats": service.stats(),
+        "next_run": scheduler.next_run(),
+        "msg": request.query_params.get("msg", ""),
+        "err": request.query_params.get("err", ""),
+        "app_version": APP_VERSION,
+    }
+    base.update(ctx)
+    return templates.TemplateResponse(request, name, base)
+
+
+def back(url: str, msg: str = "", err: str = "") -> RedirectResponse:
+    sep = "&" if "?" in url else "?"
+    q = []
+    if msg:
+        q.append("msg=" + msg)
+    if err:
+        q.append("err=" + err)
+    return RedirectResponse(url + (sep + "&".join(q) if q else ""), status_code=303)
+
+
+@app.get("/", response_class=HTMLResponse)
+async def dashboard(request: Request):
+    return render(
+        request,
+        "dashboard.html",
+        series=service.list_series()[:6],
+        queue=service.queue()[:8],
+        events=service.recent_events(),
+    )
+
+
+@app.get("/library", response_class=HTMLResponse)
+async def library(request: Request):
+    return render(request, "library.html", series=service.list_series())
+
+
+@app.get("/series/{sid}", response_class=HTMLResponse)
+async def series_detail(request: Request, sid: int):
+    s = service.get_series(sid)
+    if not s:
+        return back("/library", err="Serie no encontrada")
+    eps = service.episodes_of(sid)
+    return render(request, "series.html", s=s, episodes=eps, today=date.today().isoformat())
+
+
+@app.get("/add", response_class=HTMLResponse)
+async def add_page(request: Request, prefill: str = "", platform: str = ""):
+    return render(
+        request,
+        "add.html",
+        platforms=db.q("SELECT * FROM platforms WHERE enabled=1 ORDER BY kind DESC, name"),
+        results=[],
+        q="",
+        prefill=prefill,
+        prefill_platform=platform,
+    )
+
+
+@app.post("/add")
+async def add_submit(request: Request):
+    form = await request.form()
+    platform = (form.get("platform") or "").strip()
+    url = (form.get("url") or "").strip()
+    if not url:
+        return back("/add", err="Pega una URL")
+    try:
+        res = await service.add_series(platform, url)
+    except plugins.PluginError as exc:
+        return back("/add", err=str(exc)[:300])
+    except Exception as exc:  # noqa: BLE001
+        return back("/add", err=f"Error inesperado: {exc}"[:300])
+    return back(f"/series/{res['series_id']}", msg=f"Añadida: {res['new']} capitulos. Pulsa Descargar pendientes")
+
+
+@app.get("/search", response_class=HTMLResponse)
+async def search(request: Request, q: str = ""):
+    results = []
+    if q.strip():
+        tv = plugins.TvmazePlugin({"config": "{}"})
+        results = await tv.search(q.strip())
+    return render(
+        request,
+        "add.html",
+        platforms=db.q("SELECT * FROM platforms WHERE enabled=1 ORDER BY kind DESC, name"),
+        results=results,
+        q=q,
+    )
+
+
+@app.post("/search/add")
+async def search_add(request: Request):
+    form = await request.form()
+    platform = (form.get("platform") or "").strip()
+    tvmaze_url = (form.get("url") or "").strip()
+    try:
+        res = await service.add_series(platform, tvmaze_url)
+    except plugins.PluginError as exc:
+        return back("/add", err=str(exc)[:300])
+    return back(f"/series/{res['series_id']}", msg="Serie en seguimiento")
+
+
+@app.post("/series/{sid}/check")
+async def series_check(sid: int):
+    try:
+        res = await service.refresh_series(sid)
+    except plugins.PluginError as exc:
+        return back(f"/series/{sid}", err=str(exc)[:300])
+    return back(f"/series/{sid}", msg=f"{res['new']} nuevos, {res['queued']} en cola")
+
+
+@app.post("/series/{sid}/download")
+async def series_download(sid: int):
+    n = service.enqueue_series(sid)
+    return back(f"/series/{sid}", msg=f"{n} capitulos a la cola")
+
+
+@app.post("/series/{sid}/download-selected")
+async def series_download_selected(sid: int, request: Request):
+    form = await request.form()
+    n = 0
+    for raw in form.getlist("ep"):
+        try:
+            n += 1 if service.enqueue_episode(int(raw)) else 0
+        except ValueError:
+            continue
+    return back(f"/series/{sid}", msg=f"{n} capitulos a la cola")
+
+
+@app.post("/series/{sid}/toggle")
+async def series_toggle(sid: int):
+    s = service.get_series(sid)
+    if s:
+        db.x("UPDATE series SET monitored=? WHERE id=?", (0 if s["monitored"] else 1, sid))
+    return back(f"/series/{sid}", msg="Seguimiento actualizado")
+
+
+@app.post("/series/{sid}/profile")
+async def series_profile(sid: int, request: Request):
+    form = await request.form()
+    db.x(
+        "UPDATE series SET quality=?, audio=?, subs=?, season_from=?, monitored=? WHERE id=?",
+        (
+            int(form.get("quality") or 720),
+            (form.get("audio") or "es").strip(),
+            (form.get("subs") or "").strip(),
+            int(form.get("season_from") or 1),
+            1 if form.get("monitored") else 0,
+            sid,
+        ),
+    )
+    return back(f"/series/{sid}", msg="Perfil guardado")
+
+
+@app.post("/series/{sid}/delete")
+async def series_delete(sid: int):
+    db.x("DELETE FROM series WHERE id=?", (sid,))
+    return back("/library", msg="Serie eliminada")
+
+
+@app.post("/episodes/{eid}/download")
+async def episode_download(eid: int):
+    ep = db.one("SELECT * FROM episodes WHERE id=?", (eid,))
+    ok = service.enqueue_episode(eid)
+    target = f"/series/{ep['series_id']}" if ep else "/library"
+    return back(target, msg="A la cola" if ok else "", err="" if ok else "No se pudo encolar")
+
+
+@app.post("/episodes/{eid}/skip")
+async def episode_skip(eid: int):
+    ep = db.one("SELECT * FROM episodes WHERE id=?", (eid,))
+    job = db.one("SELECT * FROM jobs WHERE episode_id=?", (eid,))
+    if job and job["status"] in ("pending", "running"):
+        downloader.cancel(job["id"])
+    db.x("UPDATE episodes SET status='skipped' WHERE id=?", (eid,))
+    return back(f"/series/{ep['series_id']}" if ep else "/library", msg="Omitido")
+
+
+@app.post("/check-all")
+async def check_all_now():
+    asyncio.create_task(scheduler.check_all())
+    return back("/", msg="Comprobando todas las series en segundo plano")
+
+
+@app.get("/queue", response_class=HTMLResponse)
+async def queue_page(request: Request):
+    return render(request, "queue.html", queue=service.queue())
+
+
+@app.get("/api/queue")
+async def api_queue():
+    return JSONResponse({"jobs": service.queue(), "stats": service.stats()})
+
+
+@app.post("/jobs/{jid}/cancel")
+async def job_cancel(jid: int):
+    downloader.cancel(jid)
+    return back("/queue", msg="Cancelado")
+
+
+@app.post("/queue/retry-errors")
+async def queue_retry():
+    n = downloader.requeue_errors()
+    return back("/queue", msg=f"{n} reintentos")
+
+
+@app.get("/settings", response_class=HTMLResponse)
+async def settings_page(request: Request):
+    st = db.settings()
+    plats = db.q("SELECT * FROM platforms ORDER BY kind DESC, name")
+    for p in plats:
+        cfg = db.platform_config(p)
+        p["config"] = cfg
+        p["cookies_n"] = 0
+        fname = (cfg.get("cookies_file") or "").strip()
+        if fname:
+            path = db.COOKIES_DIR / fname
+            if path.is_file():
+                try:
+                    p["cookies_n"] = cookies_mod.count(path.read_text("utf-8", "ignore"),
+                                                       COOKIE_DOMAIN.get(p["key"]) or None)
+                except OSError:
+                    pass
+    return render(request, "settings.html", st=st, platforms=plats)
+
+
+@app.post("/settings")
+async def settings_save(request: Request):
+    form = await request.form()
+    for key in ("quality", "audio", "subs", "workers", "cron", "timezone",
+                "auto_download", "telegram_token", "telegram_chat"):
+        if key in form:
+            db.set_setting(key, str(form.get(key)))
+    db.set_setting("auto_download", "1" if form.get("auto_download") else "0")
+    try:
+        scheduler.configure()
+    except Exception:  # noqa: BLE001
+        pass
+    return back("/settings", msg="Ajustes guardados")
+
+
+@app.post("/platforms/{key}/cookies")
+async def platform_cookies(key: str, file: UploadFile = File(...)):
+    platform = db.one("SELECT * FROM platforms WHERE key=?", (key,))
+    if not platform:
+        return back("/settings", err="Plataforma desconocida")
+    data = await file.read()
+    if len(data) < 10:
+        return back("/settings", err="El archivo esta vacio o no parece cookies.")
+
+    text = data.decode("utf-8", "ignore")
+    items = cookies_mod.parse(text)
+    if not items:
+        return back("/settings", err="No se han encontrado cookies: usa cookies.txt (Netscape) o JSON de Cookie-Editor.")
+
+    suffix = (Path(file.filename or "").suffix or ".txt").lower()
+    if suffix not in (".txt", ".json"):
+        suffix = ".txt"
+    name = f"{key}{suffix}"
+    (db.COOKIES_DIR / name).write_bytes(data)
+
+    cfg = db.platform_config(platform)
+    cfg["cookies_file"] = name
+    db.x("UPDATE platforms SET config=? WHERE key=?", (json.dumps(cfg), key))
+
+    domains = COOKIE_DOMAIN.get(key) or []
+    total = len({n for _d, n, _v in items})
+    matching = cookies_mod.count(text, domains) if domains else total
+    if domains and not matching:
+        encontrados = ", ".join(cookies_mod.domains_of(text)[:4]) or "sin dominio"
+        # El archivo se ha guardado igualmente: solo avisamos.
+        return back("/settings",
+                    msg=f"{platform['name']}: guardadas {total} cookies, pero ninguna es de "
+                        f"{', '.join(domains)} (dominios del archivo: {encontrados}). "
+                        f"Se usaran igualmente si no hay otras.")
+    if domains:
+        aciertos = [d for d in domains if cookies_mod.count(text, [d])]
+        detalle = f"{matching} de {' / '.join(aciertos or domains)}"
+    else:
+        detalle = f"{matching} cookies"
+    return back("/settings", msg=f"Cookies de {platform['name']} guardadas: {detalle}.")
+
+
+@app.post("/platforms/{key}/prime")
+async def prime_catalog(key: str, request: Request):
+    platform = db.one("SELECT * FROM platforms WHERE key=?", (key,))
+    if not platform:
+        return back("/settings", err="Plataforma desconocida")
+    form = await request.form()
+    blob = (form.get("url") or "").strip()
+    if not blob:
+        return back("/settings", err="Pega la URL de la ficha de Prime.")
+
+    try:
+        titulo, caps = await asyncio.to_thread(prime.catalog_from_page, blob)
+    except prime.PrimeError as exc:
+        return back("/settings", err=str(exc)[:220])
+
+    ident = "prime:" + __import__("hashlib").sha1(titulo.encode()).hexdigest()[:16]
+    existing = db.one("SELECT id FROM series WHERE platform_key=? AND external_id=?", (key, ident))
+    if existing:
+        sid = existing["id"]
+        db.x("UPDATE series SET title=? WHERE id=?", (titulo, sid))
+    else:
+        st = db.settings()
+        sid = db.x(
+            "INSERT INTO series(platform_key,external_id,title,url,poster,year,description,"
+            "quality,audio,subs,season_from,monitored,added_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,1,?)",
+            (key, ident, titulo, blob, "", "", "Catalogo Prime", int(st.get("quality", "720")),
+             st.get("audio", "es"), st.get("subs", "es"), 1, db.now()),
+        )
+
+    nuevos = 0
+    for cap in caps:
+        row = db.one("SELECT id FROM episodes WHERE series_id=? AND season=? AND number=?",
+                     (sid, cap.season, cap.number))
+        if row:
+            db.x("UPDATE episodes SET title=?, external_id=?, updated_at=? WHERE id=?",
+                 (cap.title, cap.entity_id, db.now(), row["id"]))
+        else:
+            db.x("INSERT INTO episodes(series_id,season,number,title,external_id,url,status,updated_at)"
+                 " VALUES (?,?,?,?,?,?,?,?)",
+                 (sid, cap.season, cap.number, cap.title, cap.entity_id, "", "new", db.now()))
+            nuevos += 1
+
+    db.log(f"Catalogo Prime: {titulo} ({len(caps)} capitulos)", "ok", f"/series/{sid}")
+    return back(f"/series/{sid}",
+                msg=f"{titulo}: {len(caps)} capitulos ({nuevos} nuevos). "
+                    f"Cada uno necesita su captura de reproduccion para descargar.")
+
+
+@app.post("/platforms/{key}/har")
+async def platform_har(key: str, file: UploadFile = File(...)):
+    platform = db.one("SELECT * FROM platforms WHERE key=?", (key,))
+    if not platform:
+        return back("/settings", err="Plataforma desconocida")
+    raw = await file.read()
+    if len(raw) < 100:
+        return back("/settings", err="El HAR esta vacio.")
+    try:
+        cap = harparse.parse(raw)
+    except harparse.HarError as exc:
+        return back("/settings", err=str(exc)[:220])
+
+    cfg = db.platform_config(platform)
+    avisos: list[str] = []
+    if cap.license_url:
+        cfg["license_url"] = cap.license_url
+        if cap.licence_headers:
+            cfg["headers"] = json.dumps(harparse.tidy_headers(cap.licence_headers))
+    else:
+        avisos.append("sin licencia en el HAR")
+    if cap.cookies:
+        cfg["cookie"] = cap.cookies
+    if cap.manifest_url:
+        cfg["last_manifest"] = cap.manifest_url
+    db.x("UPDATE platforms SET config=? WHERE key=?", (json.dumps(cfg), key))
+
+    if not cap.license_url:
+        return back("/settings",
+                    err="HAR leido, pero no contiene la peticion de licencia. "
+                        "Reproduce el capitulo entero y guarda el HAR con contenido.")
+
+    detalle = []
+    if cap.license_url:
+        detalle.append("licencia")
+    if cfg.get("headers"):
+        detalle.append("cabeceras")
+    if cap.cookies:
+        detalle.append("cookies")
+    if cap.manifest_url:
+        detalle.append("manifiesto")
+    elif cap.media_urls:
+        detalle.append(f"{len(cap.media_urls)} pista(s)")
+    destino = "/add?platform=" + key
+    pista = cap.manifest_url or " ".join(cap.media_urls)
+    if pista:
+        destino += "&prefill=" + quote(pista + "#Capitulo", safe="")
+    return back(destino, msg=f"{platform['name']}: importado " + ", ".join(detalle))
+
+
+@app.post("/platforms/{key}/curl")
+async def platform_curl(key: str, request: Request):
+    platform = db.one("SELECT * FROM platforms WHERE key=?", (key,))
+    if not platform:
+        return back("/settings", err="Plataforma desconocida")
+    form = await request.form()
+    blob = (form.get("curl") or "").strip()
+    if not blob:
+        return back("/settings", err="Pega antes la linea cURL de la licencia.")
+    try:
+        data = curlparse.parse(blob)
+    except curlparse.CurlError as exc:
+        return back("/settings", err=str(exc)[:200])
+
+    cfg = db.platform_config(platform)
+    cfg["license_url"] = data["url"]
+    if data["headers"]:
+        cfg["headers"] = json.dumps(data["headers"])
+    if data["cookies"]:
+        cfg["cookie"] = data["cookies"]
+    db.x("UPDATE platforms SET config=? WHERE key=?", (json.dumps(cfg), key))
+
+    detalle = [f"URL de licencias guardada"]
+    if data["headers"]:
+        detalle.append(f"{len(data['headers'])} cabecera(s)")
+    if data["cookies"]:
+        detalle.append(f"{data['cookies'].count(';') + 1} cookies")
+    return back("/settings", msg=f"{platform['name']}: " + ", ".join(detalle))
+
+
+@app.post("/platforms/{key}/config")
+async def platform_config(key: str, request: Request):
+    form = await request.form()
+    platform = db.one("SELECT * FROM platforms WHERE key=?", (key,))
+    cfg = db.platform_config(platform) if platform else {}
+    cfg["cookies_file"] = (form.get("cookies_file") or "").strip()
+    cfg["cookie"] = (form.get("cookie") or "").strip()
+    if "license_url" in form:
+        cfg["license_url"] = (form.get("license_url") or "").strip()
+    if "pssh" in form:
+        cfg["pssh"] = (form.get("pssh") or "").strip()
+    if "headers" in form:
+        cfg["headers"] = (form.get("headers") or "").strip()
+    db.x("UPDATE platforms SET config=? WHERE key=?", (json.dumps(cfg), key))
+    return back("/settings", msg=f"Configuracion de {key} guardada")
+
+
+@app.post("/settings/test-telegram")
+async def test_telegram():
+    ok, detail = await notify.send("SerieDash: prueba de notificaciones correcta.")
+    return back("/settings", msg=f"Telegram: {detail}" if ok else "", err="" if ok else f"Telegram: {detail}")
+
+
+@app.get("/health")
+async def health():
+    return {"ok": True, "version": APP_VERSION, "stats": service.stats()}
+
+# --- Rutas añadidas (marcado manual de capítulos descargados) -------------
+
+def _parse_ids(values) -> list[int]:
+    ids: list[int] = []
+    for raw in values:
+        try:
+            ids.append(int(raw))
+        except (TypeError, ValueError):
+            continue
+    return ids
+
+
+def _mark_got(ids: list[int], got: int) -> None:
+    for eid in ids:
+        if got:
+            db.x("UPDATE episodes SET got=1, status='done', updated_at=? WHERE id=?", (db.now(), eid))
+        else:
+            db.x("UPDATE episodes SET got=0, updated_at=? WHERE id=?", (db.now(), eid))
+
+
+@app.get("/pendientes", response_class=HTMLResponse)
+async def pendientes_page(request: Request):
+    return render(request, "pendientes.html", eps=service.aired_pending())
+
+
+@app.post("/pendientes/marcar")
+async def pendientes_marcar(request: Request):
+    form = await request.form()
+    ids = _parse_ids(form.getlist("ep"))
+    _mark_got(ids, 1)
+    return JSONResponse({"ok": True, "ids": ids})
+
+
+@app.post("/series/{sid}/mark-got")
+async def series_mark_got(sid: int, request: Request):
+    form = await request.form()
+    ids = _parse_ids(form.getlist("ep"))
+    _mark_got(ids, 1)
+    return JSONResponse({"ok": True, "ids": ids})
+
+
+@app.post("/episodes/{eid}/got")
+async def episode_got(eid: int, request: Request):
+    form = await request.form()
+    got = 0 if str(form.get("got") or "1") in ("0", "", "false", "False") else 1
+    nxt = (form.get("next") or "/library").strip()
+    ep = db.one("SELECT * FROM episodes WHERE id=?", (eid,))
+    if not ep:
+        return JSONResponse({"ok": False, "error": "Capitulo no encontrado"}, status_code=404)
+    _mark_got([eid], got)
+    if request.headers.get("x-requested-with") == "fetch":
+        return JSONResponse({"ok": True, "id": eid, "got": got})
+    return RedirectResponse(nxt, status_code=303)

@@ -1,0 +1,211 @@
+from __future__ import annotations
+
+from . import db, notify, plugins
+from .downloader import downloader
+
+
+def get_series(series_id: int) -> dict | None:
+    return db.one(
+        "SELECT s.*, p.name AS platform_name, p.kind AS platform_kind, p.plugin AS platform_plugin"
+        " FROM series s JOIN platforms p ON p.key = s.platform_key WHERE s.id=?",
+        (series_id,),
+    )
+
+
+def list_series(only_monitored: bool = False) -> list[dict]:
+    where = "WHERE s.monitored=1" if only_monitored else ""
+    rows = db.q(
+        "SELECT s.*, p.name AS platform_name, p.kind AS platform_kind,"
+        " (SELECT COUNT(*) FROM episodes e WHERE e.series_id=s.id) AS total,"
+        " (SELECT COUNT(*) FROM episodes e WHERE e.series_id=s.id AND e.status='done') AS done,"
+        " (SELECT COUNT(*) FROM episodes e WHERE e.series_id=s.id AND e.status IN ('new','error')) AS pending,"
+        " (SELECT COUNT(*) FROM episodes e WHERE e.series_id=s.id AND e.status='tracked') AS tracked,"
+        " (SELECT COUNT(*) FROM episodes e WHERE e.series_id=s.id AND e.got=0 AND e.status!='skipped'"
+        "  AND (e.air_date IS NULL OR e.air_date <= date('now'))) AS sin_bajar"
+        f" FROM series s JOIN platforms p ON p.key=s.platform_key {where}"
+        " ORDER BY s.added_at DESC"
+    )
+    return rows
+
+
+def episodes_of(series_id: int) -> list[dict]:
+    return db.q(
+        "SELECT e.*, j.id AS job_id, j.status AS job_status, j.progress AS job_progress,"
+        " j.error AS job_error FROM episodes e LEFT JOIN jobs j ON j.episode_id=e.id"
+        " WHERE e.series_id=? ORDER BY e.season, e.number",
+        (series_id,),
+    )
+
+
+def upsert_episodes(series_id: int, infos, track: bool) -> list:
+    new = []
+    for ep in infos:
+        row = db.one(
+            "SELECT id FROM episodes WHERE series_id=? AND season=? AND number=?",
+            (series_id, ep.season, ep.number),
+        )
+        if row:
+            db.x(
+                "UPDATE episodes SET title=?, air_date=?, external_id=?, url=?, updated_at=?"
+                " WHERE id=?",
+                (ep.title, ep.air_date or None, ep.external_id, ep.url, db.now(), row["id"]),
+            )
+        else:
+            db.x(
+                "INSERT INTO episodes(series_id,season,number,title,air_date,external_id,url,status,updated_at)"
+                " VALUES (?,?,?,?,?,?,?,?,?)",
+                (series_id, ep.season, ep.number, ep.title, ep.air_date or None,
+                 ep.external_id, ep.url, "tracked" if track else "new", db.now()),
+            )
+            new.append(ep)
+    return new
+
+
+def enqueue_episode(episode_id: int) -> bool:
+    ep = db.one("SELECT * FROM episodes WHERE id=?", (episode_id,))
+    if not ep or ep["status"] == "done":
+        return False
+    series = db.one("SELECT * FROM series WHERE id=?", (ep["series_id"],))
+    platform = db.one("SELECT * FROM platforms WHERE key=?", (series["platform_key"],)) if series else None
+    if not platform or platform["kind"] != "download":
+        return False
+    if ep["season"] < int(series["season_from"] or 1):
+        return False
+    db.x(
+        "INSERT INTO jobs(episode_id,status,progress,created_at) VALUES (?, 'pending', 0, ?)"
+        " ON CONFLICT(episode_id) DO UPDATE SET status='pending', progress=0, error=NULL,"
+        " started_at=NULL, finished_at=NULL",
+        (episode_id, db.now()),
+    )
+    db.x("UPDATE episodes SET status='queued', updated_at=? WHERE id=?", (db.now(), episode_id))
+    return True
+
+
+def enqueue_series(series_id: int) -> int:
+    series = db.one("SELECT * FROM series WHERE id=?", (series_id,))
+    if not series:
+        return 0
+    rows = db.q(
+        "SELECT id FROM episodes WHERE series_id=? AND status IN ('new','error')"
+        " AND season>=? ORDER BY season, number",
+        (series_id, int(series["season_from"] or 1)),
+    )
+    return sum(1 for r in rows if enqueue_episode(r["id"]))
+
+
+async def add_series(platform_key: str, url: str) -> dict:
+    platform = db.one("SELECT * FROM platforms WHERE key=?", (platform_key,))
+    if not platform:
+        raise plugins.PluginError("Plataforma desconocida.")
+    plugin = plugins.get(platform)
+    info = await plugin.browse(url)
+    existing = db.one(
+        "SELECT * FROM series WHERE platform_key=? AND external_id=?",
+        (platform_key, info.external_id),
+    )
+    st = db.settings()
+    if existing:
+        series_id = existing["id"]
+        db.x(
+            "UPDATE series SET title=?, url=?, poster=?, year=?, description=? WHERE id=?",
+            (info.title, info.url, info.poster, info.year, info.description, series_id),
+        )
+        created = False
+    else:
+        series_id = db.x(
+            "INSERT INTO series(platform_key,external_id,title,url,poster,year,description,"
+            "quality,audio,subs,season_from,monitored,added_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,1,?)",
+            (
+                platform_key, info.external_id, info.title, info.url, info.poster,
+                info.year, info.description, int(st.get("quality", "720")),
+                st.get("audio", "es"), st.get("subs", "es"), 1, db.now(),
+            ),
+        )
+        created = True
+
+    nuevos = upsert_episodes(series_id, info.episodes, track=(platform["kind"] != "download"))
+    new = len(nuevos)
+    db.log(
+        f"Añadida {info.title} ({platform['name']}) con {len(info.episodes)} capitulos",
+        "ok",
+        f"/series/{series_id}",
+    )
+    # Al dar de alta no se encola nada: el catalogo puede ser enorme.
+    # Las descargas arrancan con "Descargar pendientes" o cuando el cron
+    # detecte capitulos nuevos en las siguientes pasadas.
+    return {"series_id": series_id, "created": created, "new": new, "series": info}
+
+
+async def refresh_series(series_id: int) -> dict:
+    series = get_series(series_id)
+    if not series:
+        raise plugins.PluginError("Serie no encontrada.")
+    platform = db.one("SELECT * FROM platforms WHERE key=?", (series["platform_key"],))
+    plugin = plugins.get(platform)
+    infos = await plugin.refresh(series)
+    nuevos = upsert_episodes(series_id, infos, track=(platform["kind"] != "download"))
+    new = len(nuevos)
+    db.x("UPDATE series SET last_check=? WHERE id=?", (db.now(), series_id))
+    queued = 0
+    if platform["kind"] == "download" and series["monitored"] and db.settings().get("auto_download", "1") == "1":
+        queued = enqueue_series(series_id)
+    if new:
+        db.log(
+            f"{new} capitulo(s) nuevo(s) en {series['title']}",
+            "new",
+            f"/series/{series_id}",
+        )
+        nuevos.sort(key=lambda e: (e.season, e.number))
+        detalle = "\n".join(
+            f"  T{e.season:02d}E{e.number:02d}  {e.title}" for e in nuevos[:8]
+        )
+        msg = (
+            f"Nuevos capitulos: {series['title']} ({platform['name']})\n{detalle}"
+            + (f"\n  ... y {new - 8} mas" if new > 8 else "")
+        )
+        if notify.configured():
+            await notify.send(msg)
+    return {"new": new, "queued": queued, "total": len(infos)}
+
+
+def aired_pending(limit: int = 1000) -> list[dict]:
+    return db.q(
+        "SELECT e.*, s.title AS series_title, s.id AS series_id, p.name AS platform_name,"
+        " p.kind AS platform_kind"
+        " FROM episodes e JOIN series s ON s.id=e.series_id JOIN platforms p ON p.key=s.platform_key"
+        " WHERE e.got=0 AND e.status!='skipped'"
+        " AND (e.air_date IS NULL OR e.air_date <= date('now'))"
+        " ORDER BY s.title, e.season, e.number LIMIT ?",
+        (limit,),
+    )
+
+
+def stats() -> dict:
+    s = db.one(
+        "SELECT (SELECT COUNT(*) FROM series) AS series,"
+        " (SELECT COUNT(*) FROM series WHERE monitored=1) AS monitored,"
+        " (SELECT COUNT(*) FROM episodes WHERE status='done') AS done,"
+        " (SELECT COUNT(*) FROM episodes WHERE got=0 AND status!='skipped'"
+        "  AND (air_date IS NULL OR air_date <= date('now'))) AS aired_pending,"
+        " (SELECT COUNT(*) FROM episodes WHERE status IN ('new','queued','downloading')) AS pending,"
+        " (SELECT COUNT(*) FROM jobs WHERE status='running') AS running,"
+        " (SELECT COUNT(*) FROM jobs WHERE status='pending') AS queued,"
+        " (SELECT COUNT(*) FROM jobs WHERE status='error') AS errors"
+    )
+    return s or {}
+
+
+def queue() -> list[dict]:
+    return db.q(
+        "SELECT j.*, e.season, e.number, e.title AS episode_title, s.title AS series_title,"
+        " s.id AS series_id, p.name AS platform_name"
+        " FROM jobs j JOIN episodes e ON e.id=j.episode_id JOIN series s ON s.id=e.series_id"
+        " JOIN platforms p ON p.key=s.platform_key"
+        " WHERE j.status IN ('pending','running','error')"
+        " ORDER BY CASE j.status WHEN 'running' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, j.id"
+    )
+
+
+def recent_events(limit: int = 12) -> list[dict]:
+    return db.q("SELECT * FROM events ORDER BY id DESC LIMIT ?", (limit,))

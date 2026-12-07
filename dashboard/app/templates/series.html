@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% block title %}{{ s.title }} · SerieDash{% endblock %}
+{% block content %}
+<div class="serie-head">
+  {% if s.poster %}<img class="poster" src="{{ s.poster }}" alt="">{% endif %}
+  <div style="flex:1">
+    <h1>{{ s.title }} {% if s.year %}<small class="dim">{{ s.year }}</small>{% endif %}</h1>
+    <div class="row" style="margin-bottom:.5rem">
+      <span class="pill">{{ s.platform_name }}</span>
+      {% if s.platform_kind == 'track' %}<span class="badge tracked">solo seguimiento</span>{% else %}<span class="badge new">descarga</span>{% endif %}
+      <span class="badge {{ 'done' if s.monitored else 'skipped' }}">{{ "en seguimiento" if s.monitored else "pausada" }}</span>
+      <span class="dim">última comprobación: {{ s.last_check or "nunca" }}</span>
+    </div>
+    <div class="dim" style="max-width:640px">{{ s.description or "" }}</div>
+    <div class="actions">
+      <form method="post" action="/series/{{ s.id }}/check"><button class="primary">Comprobar ahora</button></form>
+      {% if s.platform_kind == 'download' %}
+      <form method="post" action="/series/{{ s.id }}/download"><button>Descargar pendientes</button></form>
+      {% endif %}
+      <form method="post" action="/series/{{ s.id }}/toggle"><button>{{ "Pausar" if s.monitored else "Reanudar" }}</button></form>
+      <form method="post" action="/series/{{ s.id }}/delete" onsubmit="return confirm('¿Eliminar la serie y su historial?')"><button class="danger">Eliminar</button></form>
+      {% if s.url %}<a class="btn" href="{{ s.url }}" target="_blank" rel="noopener">Abrir en {{ s.platform_name }}</a>
+      <button class="btn" data-copy="{{ s.url }}">Copiar URL</button>{% endif %}
+    </div>
+  </div>
+</div>
+
+<div class="card" style="margin:1rem 0">
+  <h2>Perfil de descarga</h2>
+  <form method="post" action="/series/{{ s.id }}/profile">
+    <div class="inline-fields">
+      <div><label>Calidad</label>
+        <select name="quality">
+          {% for q in [480, 720, 1080] %}<option value="{{ q }}" {{ "selected" if s.quality == q }}>{{ q }}p</option>{% endfor %}
+        </select>
+      </div>
+      <div><label>Idioma audio</label>
+        <select name="audio">
+          {% for a in ["es", "en", "any"] %}<option value="{{ a }}" {{ "selected" if s.audio == a }}>{{ a }}</option>{% endfor %}
+        </select>
+      </div>
+      <div><label>Subtítulos</label>
+        <input type="text" name="subs" value="{{ s.subs }}" placeholder="es,en / vacío = sin subs">
+      </div>
+      <div><label>Desde temporada</label>
+        <input type="number" name="season_from" min="1" value="{{ s.season_from }}">
+      </div>
+    </div>
+    <label style="display:flex;gap:.4rem;align-items:center;margin:.4rem 0 .8rem">
+      <input type="checkbox" name="monitored" {{ "checked" if s.monitored }}> Comprobar cada semana y descargar lo nuevo
+    </label>
+    <button class="primary">Guardar perfil</button>
+  </form>
+</div>
+
+<h2>Capítulos ({{ episodes|length }})</h2>
+{% set labels = {"new":"nuevo","queued":"en cola","downloading":"descargando","done":"descargado","error":"error","tracked":"emitido","skipped":"omitido"} %}
+{% for season, items in episodes|groupby("season") %}
+  <div class="season-title">Temporada {{ season }}</div>
+  <table id="t{{ season }}">
+    <thead><tr>
+      {% if s.platform_kind == 'download' %}<th style="width:34px"><input type="checkbox" title="Toda la temporada" onchange="this.closest('table').querySelectorAll('input[name=ep]').forEach(c=>c.checked=this.checked)"></th>{% endif %}
+      <th style="width:70px">Cap.</th><th>Título</th><th style="width:120px">Estado</th>
+      <th style="width:110px">Descargado</th><th style="width:170px"></th></tr></thead>
+    <tbody>
+    {% for e in items %}
+      <tr data-ep="{{ e.id }}">
+        {% if s.platform_kind == 'download' %}<td>{% if e.status != 'done' %}<input type="checkbox" name="ep" value="{{ e.id }}">{% endif %}</td>{% endif %}
+        <td>T{{ "%02d"|format(e.season) }}E{{ "%02d"|format(e.number) }}</td>
+        <td class="ep-title">{{ e.title }}{% if e.air_date %}<br><small class="dim">{{ e.air_date }}</small>{% endif %}</td>
+        <td data-status-cell><span class="badge {{ e.status }}">{{ labels.get(e.status, e.status) }}</span>
+          {% if e.air_date and e.air_date > today %}<span class="badge skipped">próximo</span>{% endif %}</td>
+        <td data-got-cell>
+          {% if e.got %}
+            <span class="badge done">sí</span>
+            {% if not e.file %}<form class="inline" data-ajax-got method="post" action="/episodes/{{ e.id }}/got">
+              <input type="hidden" name="got" value="0"><input type="hidden" name="next" value="/series/{{ s.id }}">
+              <button class="small">Quitar</button></form>{% endif %}
+          {% else %}
+            <form class="inline" data-ajax-got method="post" action="/episodes/{{ e.id }}/got">
+              <input type="hidden" name="got" value="1"><input type="hidden" name="next" value="/series/{{ s.id }}">
+              <button class="small">Marcar</button></form>
+          {% endif %}
+        </td>
+        <td>
+          {% if s.platform_kind == 'download' and e.status != 'done' %}
+          <form class="inline" method="post" action="/episodes/{{ e.id }}/download"><button class="small primary">Descargar</button></form>
+          {% endif %}
+          {% if e.status not in ['done', 'skipped'] %}
+          <form class="inline" method="post" action="/episodes/{{ e.id }}/skip"><button class="small">Omitir</button></form>
+          {% endif %}
+          {% if e.status == 'error' and e.job_error %}<div class="dim"><small>{{ e.job_error[:140] }}</small></div>{% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% if s.platform_kind == 'download' %}
+    <div class="row" style="margin:.5rem 0 0">
+      <button type="button" class="primary small"
+              data-download-selected="/series/{{ s.id }}/download-selected"
+              data-bulk-source="#t{{ season }}">Descargar seleccionados de T{{ season }}</button>
+      <button type="button" class="small"
+              data-bulk-mark="/series/{{ s.id }}/mark-got"
+              data-bulk-source="#t{{ season }}">Marcar seleccionados como descargados</button>
+    </div>
+  {% endif %}
+{% endfor %}
+{% endblock %}

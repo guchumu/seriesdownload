@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Biblioteca · SerieDash{% endblock %}
+{% block content %}
+<div class="row" style="justify-content:space-between">
+  <h1>Biblioteca</h1>
+  <a class="btn" href="/add">Añadir serie</a>
+</div>
+
+{% if series %}
+<table>
+  <thead>
+    <tr><th>Serie</th><th>Plataforma</th><th>Tipo</th><th>Capítulos</th><th>Seguimiento</th><th></th></tr>
+  </thead>
+  <tbody>
+  {% for s in series %}
+    <tr>
+      <td><a href="/series/{{ s.id }}">{{ s.title }}</a><br><small class="dim">{{ s.year or "" }}</small></td>
+      <td><span class="pill">{{ s.platform_name }}</span></td>
+      <td>{% if s.platform_kind == 'track' %}<span class="badge tracked">solo aviso</span>{% else %}<span class="badge new">descarga</span>{% endif %}</td>
+      <td>{{ s.done }}/{{ s.total }}
+        {% if s.sin_bajar %} · <span class="badge queued">{{ s.sin_bajar }} sin bajar</span>{% endif %}</td>
+      <td>{{ "sí" if s.monitored else "no" }}</td>
+      <td><a href="/series/{{ s.id }}">abrir</a>
+        {% if s.url %}<button class="small" data-copy="{{ s.url }}" title="Copiar URL de la plataforma">URL</button>{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<div class="empty">Biblioteca vacía. <a href="/add">Añade una serie</a>.</div>
+{% endif %}
+{% endblock %}

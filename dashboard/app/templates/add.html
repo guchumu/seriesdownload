@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% block title %}Añadir serie · SerieDash{% endblock %}
+{% block content %}
+<h1>Añadir serie</h1>
+
+<div class="grid c2">
+  <div class="card">
+    <h2>Por URL de la plataforma</h2>
+    <form method="post" action="/add">
+      <div class="field">
+        <label>Plataforma</label>
+        <select name="platform">
+          {% for p in platforms if p.kind == 'download' %}
+            <option value="{{ p.key }}" {{ "selected" if p.key == prefill_platform else "" }}>{{ p.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label>URL de la serie, temporada o capítulo</label>
+        <input type="text" name="url" value="{{ prefill or '' }}" placeholder="https://www.atresplayer.com/... o https://www.rtve.es/play/videos/...">
+      </div>
+      <button class="primary">Añadir y escanear capítulos</button>
+    </form>
+    <details class="plat" style="margin-top:.8rem">
+      <summary><span class="plat-name">Pegar varios capítulos a la vez</span></summary>
+      <div class="plat-body">
+        <form method="post" action="/add">
+          <div class="field">
+            <label>Plataforma</label>
+            <select name="platform">
+              {% for p in platforms if p.kind == 'download' %}
+                <option value="{{ p.key }}">{{ p.name }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="field">
+            <label>Una línea por capítulo</label>
+            <textarea name="url" rows="6" placeholder="https://…/manifest.mpd  #Serie T1E1&#10;https://…/_video.mp4 https://…/_audio.mp4  #Serie T1E2"></textarea>
+          </div>
+          <button class="primary">Añadir la lista</button>
+        </form>
+        <p class="hint">Vale para cualquier plataforma: pega manifiestos <code>.mpd</code> o pares de pistas <code>.mp4</code>. La numeración sale del <code>#T1E2</code>; si falta, se numera en orden.</p>
+      </div>
+    </details>
+
+    <p class="hint" style="margin-top:.8rem">
+      Atresplayer necesita cookies para descargar: expórtalas a <code>/data/cookies/atresplayer.txt</code>
+      y pon el nombre del archivo en <a href="/settings">Ajustes</a>.
+    </p>
+  </div>
+
+  <div class="card">
+    <h2>Seguimiento (Netflix, Disney+, Max, Prime…)</h2>
+    <p class="dim">Estas plataformas usan DRM: la app no descarga, pero sí vigila la emisión de capítulos nuevos y te avisa.</p>
+    <form method="get" action="/search" class="row">
+      <input type="text" name="q" value="{{ q }}" placeholder="Buscar serie en TVmaze">
+      <button class="primary">Buscar</button>
+    </form>
+
+    {% if results %}
+      <table style="margin-top:.8rem">
+        <tbody>
+        {% for r in results %}
+          <tr>
+            <td style="width:50px">{% if r.poster %}<img src="{{ r.poster }}" alt="" style="width:46px;border-radius:5px">{% endif %}</td>
+            <td>{{ r.title }} <small class="dim">{{ r.year }}</small><br><small class="dim">{{ r.description }}</small></td>
+            <td style="width:190px">
+              <form method="post" action="/search/add" class="row">
+                <input type="hidden" name="url" value="{{ r.url }}">
+                <select name="platform">
+                  {% for p in platforms if p.kind == 'track' %}<option value="{{ p.key }}">{{ p.name }}</option>{% endfor %}
+                </select>
+                <button class="small primary">Seguir</button>
+              </form>
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    {% elif q %}
+      <div class="empty">Sin resultados.</div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

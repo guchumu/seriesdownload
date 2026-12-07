@@ -1,0 +1,18 @@
+data/
+__pycache__/
+*.pyc
+.DS_Store
+*.log
+.env
+
+# CDM Widevine y cookies: material sensible, NUNCA al repositorio
+cdms/*
+!cdms/README.md
+
+# configuracion local (la planta esta en config/seed.example.json)
+dashboard/config/seed.json
+
+# binarios y entorno local
+dashboard/.venv/
+dashboard/tools/ffmpeg
+dashboard/tools/mp4decrypt

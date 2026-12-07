@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% block title %}Ajustes · SerieDash{% endblock %}
+{% block content %}
+<h1>Ajustes</h1>
+
+<div class="grid c2">
+  <div class="card">
+    <h2>General</h2>
+    <form method="post" action="/settings">
+      <div class="inline-fields">
+        <div><label>Calidad por defecto</label>
+          <select name="quality">
+            {% for q in ["480", "720", "1080"] %}<option value="{{ q }}" {{ "selected" if st.quality == q }}>{{ q }}p</option>{% endfor %}
+          </select>
+        </div>
+        <div><label>Audio</label><input type="text" name="audio" value="{{ st.audio }}"></div>
+        <div><label>Subtítulos</label><input type="text" name="subs" value="{{ st.subs }}"></div>
+      </div>
+      <div class="inline-fields" style="margin-top:.8rem">
+        <div><label>Descargas simultáneas (1-4)</label><input type="number" name="workers" min="1" max="4" value="{{ st.workers }}"></div>
+        <div><label>Cron semanal (5 campos)</label><input type="text" name="cron" value="{{ st.cron }}"></div>
+        <div><label>Zona horaria</label><input type="text" name="timezone" value="{{ st.timezone }}"></div>
+      </div>
+      <label style="display:flex;gap:.4rem;align-items:center;margin:.8rem 0">
+        <input type="checkbox" name="auto_download" {{ "checked" if st.auto_download == "1" }}>
+        Descargar automáticamente los capítulos nuevos
+      </label>
+      <h2 style="margin-top:1.2rem">Notificaciones Telegram</h2>
+      <div class="inline-fields">
+        <div><label>Token del bot</label><input type="text" name="telegram_token" value="{{ st.telegram_token }}" placeholder="123456:ABC..."></div>
+        <div><label>Chat ID</label><input type="text" name="telegram_chat" value="{{ st.telegram_chat }}" placeholder="123456789"></div>
+      </div>
+      <p class="dim" style="margin:.3rem 0 .8rem">Avisa cuando el cron encuentre capítulos nuevos.</p>
+      <button class="primary">Guardar</button>
+    </form>
+    <form method="post" action="/settings/test-telegram" style="margin-top:.6rem">
+      <button>Enviar prueba de Telegram</button>
+    </form>
+    <p class="dim" style="margin-top:.6rem">Próxima comprobación: <b>{{ next_run or "sin programar" }}</b></p>
+  </div>
+
+  <div class="card">
+    <h2>Plataformas</h2>
+    <p class="hint">Despliega la que uses. Cada una guarda sus cookies, licencia y cabeceras por separado.</p>
+    {% for p in platforms %}
+      <details class="plat">
+        <summary>
+          <span class="plat-name">{{ p.name }}</span>
+          <span class="badge {{ 'tracked' if p.kind == 'track' else 'new' }}">{{ 'seguimiento' if p.kind == 'track' else 'descarga' }}</span>
+          {% if p.cookies_n %}<span class="pill">{{ p.cookies_n }} cookies</span>{% endif %}
+          {% if p.config.get('license_url') %}<span class="pill">licencia ok</span>{% endif %}
+        </summary>
+        <div class="plat-body">
+        {% if p.kind == 'download' %}
+        <form method="post" action="/platforms/{{ p.key }}/config">
+          <label>Archivo de cookies en /data/cookies (ej. atresplayer.txt)</label>
+          <input type="text" name="cookies_file" value="{{ p.config.get('cookies_file', '') }}">
+          {% if p.plugin == 'dashdrm' %}
+          <label>URL del servidor de licencias Widevine</label>
+          <input type="text" name="license_url" value="{{ p.config.get('license_url', '') }}">
+          <label>PSSH manual (opcional; se saca del .mpd si se deja vacío)</label>
+          <input type="text" name="pssh" value="{{ p.config.get('pssh', '') }}">
+          <label>Cabeceras extra en JSON (opcional)</label>
+          <input type="text" name="headers" value="{{ p.config.get('headers', '') }}" placeholder='{"Authorization": "Bearer ..."}'>
+          {% endif %}
+          <button class="small primary" style="margin-top:.5rem">Guardar</button>
+        </form>
+        {% else %}
+        <small class="dim">Metadatos vía TVmaze. Sin descarga (DRM): las cookies solo se usan para pruebas.</small>
+        {% endif %}
+
+        {% if p.plugin == 'dashdrm' %}
+        <form method="post" action="/platforms/{{ p.key }}/har" enctype="multipart/form-data" class="plat-block">
+          <label>Automático: sube el HAR de DevTools (Red &gt; Save all as HAR)</label>
+          <input type="file" name="file" accept=".har,application/json">
+          <button class="small primary" style="margin-top:.4rem">Importar HAR</button>
+        </form>
+        <form method="post" action="/platforms/{{ p.key }}/curl" class="plat-block">
+          <label>O pega el cURL de la licencia (DevTools &gt; Red &gt; Copy as cURL)</label>
+          <textarea name="curl" rows="2" placeholder="curl 'https://.../license?...' -H 'Cookie: ...'"></textarea>
+          <button class="small" style="margin-top:.4rem">Importar cURL</button>
+        </form>
+        {% endif %}
+
+        <form method="post" action="/platforms/{{ p.key }}/cookies" enctype="multipart/form-data" class="plat-block">
+          <label>Subir cookies (.txt o .json)</label>
+          <input type="file" name="file" accept=".txt,.json,text/plain,application/json">
+          <button class="small" style="margin-top:.4rem">Subir cookies</button>
+          {% if p.cookies_n %}<small class="dim">Guardadas: {{ p.cookies_n }} cookies</small>{% endif %}
+        </form>
+        </div>
+      </details>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}

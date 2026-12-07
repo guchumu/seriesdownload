@@ -1,0 +1,185 @@
+(function () {
+  const rows = document.getElementById("jobs-body");
+  const summary = document.getElementById("queue-summary");
+
+  const badge = (s) => `<span class="badge ${s}">${s}</span>`;
+
+  function bar(p) {
+    const v = Math.max(0, Math.min(100, Number(p) || 0));
+    return `<div class="bar"><span style="width:${v}%"></span></div>`;
+  }
+
+  function fmt(j) {
+    const title = `T${String(j.season).padStart(2, "0")}E${String(j.number).padStart(2, "0")}`;
+    const name = (j.episode_title || "").replace(/</g, "&lt;");
+    const prog = j.status === "running"
+      ? `${bar(j.progress)}<small>${(j.progress || 0).toFixed(1)}% ${j.speed || ""} ${j.eta ? "ETA " + j.eta : ""}</small>`
+      : (j.status === "error" ? `<small class="dim">${(j.error || "").slice(0, 120)}</small>` : "");
+    return `<td>${badge(j.status)}</td>
+      <td><a href="/series/${j.series_id}">${j.series_title}</a><br><small class="dim">${j.platform_name}</small></td>
+      <td>${title}<br><small class="dim">${name}</small></td>
+      <td style="min-width:140px">${prog}</td>
+      <td><form class="inline" method="post" action="/jobs/${j.id}/cancel"><button class="small danger">Cancelar</button></form></td>`;
+  }
+
+  async function tick() {
+    try {
+      const r = await fetch("/api/queue");
+      const data = await r.json();
+      if (rows) {
+        rows.innerHTML = data.jobs.map((j) => `<tr>${fmt(j)}</tr>`).join("") ||
+          `<tr><td colspan="5" class="empty">Cola vacia</td></tr>`;
+      }
+      if (summary) {
+        const s = data.stats;
+        summary.innerHTML =
+          `En cola: <b>${s.queued}</b> &nbsp; Descargando: <b>${s.running}</b> &nbsp; Errores: <b>${s.errors}</b>`;
+      }
+    } catch (e) { /* red caida: reintenta al siguiente ciclo */ }
+  }
+
+  tick();
+  setInterval(tick, 2000);
+})();
+
+document.addEventListener("click", async (ev) => {
+  const btn = ev.target.closest("[data-copy]");
+  if (!btn) return;
+  const text = btn.getAttribute("data-copy") || "";
+  const old = btn.textContent;
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    }
+    btn.textContent = "Copiado";
+  } catch (e) {
+    btn.textContent = "No copiado";
+  }
+  setTimeout(() => { btn.textContent = old; }, 1200);
+});
+
+// --- marcar como descargado sin recargar ni saltar arriba -----------------
+async function postForm(url, data) {
+  const r = await fetch(url, {
+    method: "POST",
+    body: data,
+    headers: { "X-Requested-With": "fetch" },
+  });
+  return r.json();
+}
+
+function gotCell(id, got, next) {
+  if (got) {
+    return '<span class="badge done">sí</span> <form class="inline" data-ajax-got method="post" action="/episodes/' +
+      id + '/got"><input type="hidden" name="got" value="0"><input type="hidden" name="next" value="' + next +
+      '"><button class="small">Quitar</button></form>';
+  }
+  return '<form class="inline" data-ajax-got method="post" action="/episodes/' + id +
+    '/got"><input type="hidden" name="got" value="1"><input type="hidden" name="next" value="' + next +
+    '"><button class="small">Marcar</button></form>';
+}
+
+document.addEventListener("submit", async (ev) => {
+  const form = ev.target.closest("form[data-ajax-got]");
+  if (!form) return;
+  ev.preventDefault();
+  const btn = form.querySelector("button");
+  if (btn) btn.disabled = true;
+  try {
+    const data = await postForm(form.action, new FormData(form));
+    if (!data.ok) throw new Error(data.error || "Error");
+    const row = form.closest("tr");
+    if (form.dataset.removeRow === "1" && row) {
+      row.remove();
+      const total = document.getElementById("pend-total");
+      if (total) total.textContent = document.querySelectorAll("tr[data-ep]").length;
+    } else if (row) {
+      const cell = row.querySelector("[data-got-cell]");
+      if (cell) cell.innerHTML = gotCell(data.id, data.got, window.location.pathname);
+    }
+  } catch (e) {
+    if (btn) btn.disabled = false;
+    alert(e.message || "No se pudo marcar");
+  }
+});
+
+document.addEventListener("change", (ev) => {
+  const all = ev.target.closest("[data-check-all]");
+  if (!all) return;
+  const box = document.querySelector(all.getAttribute("data-check-all"));
+  if (!box) return;
+  box.querySelectorAll('input[name="ep"]').forEach((c) => { c.checked = all.checked; });
+});
+
+document.addEventListener("click", async (ev) => {
+  const btn = ev.target.closest("[data-bulk-mark]");
+  if (!btn) return;
+  ev.preventDefault();
+  const sel = btn.getAttribute("data-bulk-source");
+  const source = sel ? document.querySelector(sel) : btn.closest("form");
+  if (!source) return;
+  const ids = [...source.querySelectorAll('input[name="ep"]:checked')].map((c) => c.value);
+  if (!ids.length) { alert("Selecciona algún capítulo"); return; }
+  btn.disabled = true;
+  const fd = new FormData();
+  ids.forEach((id) => fd.append("ep", id));
+  try {
+    const data = await postForm(btn.getAttribute("data-bulk-mark"), fd);
+    if (btn.dataset.removeRows === "1") {
+      data.ids.forEach((id) => {
+        const row = document.querySelector('tr[data-ep="' + id + '"]');
+        if (row) row.remove();
+      });
+      const total = document.getElementById("pend-total");
+      if (total) total.textContent = document.querySelectorAll("tr[data-ep]").length;
+    } else {
+      data.ids.forEach((id) => {
+        const row = document.querySelector('tr[data-ep="' + id + '"]');
+        const cell = row && row.querySelector("[data-got-cell]");
+        if (cell) cell.innerHTML = gotCell(id, 1, window.location.pathname);
+      });
+    }
+  } catch (e) {
+    alert("No se pudo marcar");
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+document.addEventListener("click", async (ev) => {
+  const btn = ev.target.closest("[data-download-selected]");
+  if (!btn) return;
+  ev.preventDefault();
+  const sel = btn.getAttribute("data-bulk-source");
+  const src = sel ? document.querySelector(sel) : btn.closest("table");
+  if (!src) return;
+  const boxes = [...src.querySelectorAll('input[name="ep"]:checked')];
+  if (!boxes.length) { alert("Selecciona algún capítulo"); return; }
+  const fd = new FormData();
+  boxes.forEach((b) => fd.append("ep", b.value));
+  btn.disabled = true;
+  try {
+    const data = await postForm(btn.getAttribute("data-download-selected"), fd);
+    data.ids.forEach((id) => {
+      const row = document.querySelector('tr[data-ep="' + id + '"]');
+      if (!row) return;
+      const st = row.querySelector("[data-status-cell]");
+      if (st) st.innerHTML = '<span class="badge queued">en cola</span>';
+      const cb = row.querySelector('input[name="ep"]');
+      if (cb) cb.checked = false;
+    });
+  } catch (e) {
+    alert("No se pudo encolar");
+  } finally {
+    btn.disabled = false;
+  }
+});

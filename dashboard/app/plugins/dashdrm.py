@@ -1,0 +1,229 @@
+"""Plugin DASH con DRM (Netflix, Prime Video, Disney+, etc.).
+
+No adivina el manifiesto: la URL que pegues en "Añadir" debe ser el .mpd
+(cópialo de la pestaña Red del navegador mientras reproduces el capítulo).
+El título de la serie se toma del fragmento de la URL:
+
+    https://.../manifest.mpd#Nombre de la serie T1E1
+
+La URL de licencias y las cabeceras se configuran en Ajustes → Plataformas.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from urllib.parse import urlsplit, urlunsplit, unquote
+
+from .base import BasePlugin, EpisodeInfo, PluginError, SeriesInfo
+
+MANIFEST_HINTS = (".mpd", ".ism/manifest", "manifest(", "manifest.mpd", ".m3u8")
+MEDIA_HINTS = (".mp4", ".m4s", ".m4v", ".cmfv", ".webm", ".ts")
+URL_RE = re.compile(r"https?://[^\s'\"<>]+", re.I)
+FICHAS = ("netflix.com", "primevideo.com", "amazon.", "disneyplus.com", "max.com",
+          "hbomax.com", "filmin.es", "movistar", "appletv")
+CDN = ("pv-cdn.net", "akamaized.net", "aiv-cdn.net", "nflxvideo.net", "cloudfront.net",
+       "amazonaws.com", "media-amazon.com")
+EPISODIO = re.compile(r"(?:T|S)(\d{1,2})\s*[Ex](\d{1,3})|(\d{1,2})x(\d{1,3})", re.I)
+
+
+class DashDrmPlugin(BasePlugin):
+    key = "dashdrm"
+    name = "DASH con DRM (Netflix/Prime)"
+    kind = "download"
+    can_browse = False
+
+    # -- utilidades --------------------------------------------------------
+    @staticmethod
+    def _split(url: str) -> tuple[str, str]:
+        """Separa (url_sin_fragmento, titulo_del_fragmento)."""
+        parts = urlsplit(url.strip())
+        title = unquote(parts.fragment).strip()
+        clean = urlunsplit((parts.scheme, parts.netloc, parts.path, parts.query, ""))
+        return clean, title
+
+    @staticmethod
+    def _external_id(url: str) -> str:
+        """ID estable: ignora la query (las URLs de sesión caducan)."""
+        parts = urlsplit(url)
+        base = urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
+        return "drm:" + hashlib.sha1(base.encode()).hexdigest()[:16]
+
+    @staticmethod
+    def _title(url: str, fallback: str) -> str:
+        _clean, frag = DashDrmPlugin._split(url)
+        if frag:
+            return frag[:120]
+        parts = urlsplit(url)
+        host = (parts.netloc or "drm").split(":")[0].replace("www.", "")
+        name = unquote(parts.path.rsplit("/", 1)[-1]) or "capitulo"
+        return f"{host} · {name}"[:120]
+
+    # -- API del plugin ----------------------------------------------------
+    @staticmethod
+    def _urls(blob: str) -> tuple[str, list[str]]:
+        """Separa (manifiesto, [pistas directas]) de un pegado o cURL."""
+        manifest = ""
+        medias: list[str] = []
+        for match in URL_RE.finditer(blob):
+            url = match.group(0).rstrip("\\,;")
+            low = url.lower()
+            if not manifest and any(h in low for h in MANIFEST_HINTS):
+                manifest = url
+                continue
+            path = low.split("?", 1)[0]
+            if any(path.endswith(ext) for ext in MEDIA_HINTS) and url not in medias:
+                medias.append(url)
+        return manifest, medias
+
+    @classmethod
+    def _extraer_mpd(cls, blob: str) -> str:
+        return cls._urls(blob)[0]
+
+    async def browse(self, url: str) -> SeriesInfo:
+        lineas = [ln.strip() for ln in url.splitlines() if ln.strip()]
+        if len(lineas) > 1:
+            return self._browse_lista(lineas)
+        clean, _frag = self._split(url)
+        manifest, medias = self._urls(url)
+        if not manifest and medias:
+            # Pistas sueltas (MP4/fMP4 cifrados): se guardan juntas con ";".
+            # El titulo va tras el ultimo '#', fuera de las URLs.
+            resto = url.rsplit("#", 1)[1] if "#" in url else ""
+            titulo = resto.strip() or _frag or self._title(medias[0], "Capitulo")
+            joined = ";".join(medias)
+            ep = EpisodeInfo(season=1, number=1, title=titulo, url=joined,
+                             external_id=self._external_id(medias[0]))
+            return SeriesInfo(external_id=self._external_id(medias[0]), title=titulo,
+                              url=joined, description="Pista(s) directa(s) con DRM.",
+                              episodes=[ep])
+        clean = manifest or clean
+        if not clean.lower().startswith(("http://", "https://")):
+            raise PluginError(
+                "Pega la URL del manifiesto .mpd. En el navegador: F12 > Red, "
+                "reproduce el capítulo y filtra por 'mpd'."
+            )
+        low = clean.lower()
+        es_cdn = any(c in low for c in CDN)
+
+        # Ficha de Prime: se lista el catalogo desde la pagina publica.
+        if not es_cdn and "primevideo.com" in low:
+            from .. import prime as prime_mod
+
+            try:
+                titulo, caps = prime_mod.catalog_from_page(url)
+            except prime_mod.PrimeError as exc:
+                raise PluginError(str(exc)) from exc
+            if not caps:
+                raise PluginError("La ficha de Prime no ha devuelto capitulos.")
+            episodios = [
+                EpisodeInfo(season=c.season, number=c.number, title=c.title,
+                            url="", external_id=c.entity_id)
+                for c in caps
+            ]
+            ident = "prime:" + hashlib.sha1(titulo.encode()).hexdigest()[:16]
+            return SeriesInfo(
+                external_id=ident, title=titulo, url=url,
+                description=f"Catálogo Prime ({len(episodios)} capítulos). "
+                            "Cada capítulo necesita su captura de reproducción.",
+                episodes=episodios,
+            )
+
+        if any(f in low for f in FICHAS) and not es_cdn and not any(
+                h in low for h in MANIFEST_HINTS):
+            raise PluginError(
+                "Esa es la ficha del capítulo, no el manifiesto. Abre DevTools (F12) > "
+                "Red, reproduce el capítulo y copia la petición que acaba en .mpd "
+                "(suele ser de *.nflxvideo.net). Puedes pegar la línea cURL entera."
+            )
+        if not any(h in low for h in MANIFEST_HINTS) and not es_cdn:
+            raise PluginError(
+                "No reconozco esa URL. Pega el manifiesto .mpd o las pistas "
+                ".mp4 (vídeo y audio) separadas por un espacio, y '#Titulo' al final."
+            )
+        title = self._title(url, "Capitulo DRM")
+        ep = EpisodeInfo(season=1, number=1, title=title, url=clean, external_id=self._external_id(clean))
+        return SeriesInfo(
+            external_id=self._external_id(clean),
+            title=title,
+            url=clean,
+            description="Manifiesto DASH protegido con Widevine. Licencia en Ajustes.",
+            episodes=[ep],
+        )
+
+    @staticmethod
+    def _episodio(texto: str, indice: int) -> tuple[int, int, str]:
+        """Saca (temporada, capitulo, titulo) de 'Serie T1E2' o 'Serie 1x02'."""
+        m = EPISODIO.search(texto)
+        if not m:
+            return 1, indice, texto.strip() or f"Capitulo {indice}"
+        if m.group(1):
+            season, number = int(m.group(1)), int(m.group(2))
+        else:
+            season, number = int(m.group(3)), int(m.group(4))
+        titulo = EPISODIO.sub("", texto).strip(" -·|") or f"Capitulo {number}"
+        return season, number, titulo
+
+    def _browse_lista(self, lineas: list[str]) -> SeriesInfo:
+        """Carga una temporada pegando una linea por capitulo.
+
+        Formato por linea: <url .mpd> o <url video> <url audio>, y opcional
+        '#Serie T1E1' al final para numerar.
+        """
+        episodios: list[EpisodeInfo] = []
+        titulo_serie = ""
+        primera = ""
+
+        for indice, linea in enumerate(lineas, start=1):
+            manifest, medias = self._urls(linea)
+            if not manifest and not medias:
+                continue
+            fragmento = linea.rsplit("#", 1)[1].strip() if "#" in linea else ""
+            season, number, titulo = self._episodio(fragmento, indice)
+            if not titulo_serie and fragmento:
+                titulo_serie = titulo
+            url = manifest or ";".join(medias)
+            primera = primera or url
+            episodios.append(EpisodeInfo(season=season, number=number, title=titulo,
+                                         url=url, external_id=""))
+
+        if not episodios:
+            raise PluginError(
+                "No he encontrado ni manifiestos ni pistas. Pega una linea por "
+                "capitulo: <url .mpd o url .mp4 de video + audio> #Serie T1E1"
+            )
+
+        titulo_serie = titulo_serie or self._title(primera, "Serie")
+        for ep in episodios:
+            if ep.title.strip().lower() == titulo_serie.strip().lower():
+                ep.title = f"T{ep.season:02d}E{ep.number:02d}"
+        episodios.sort(key=lambda e: (e.season, e.number))
+        ident = "drm:lista:" + hashlib.sha1(titulo_serie.encode()).hexdigest()[:16]
+        return SeriesInfo(
+            external_id=ident,
+            title=titulo_serie,
+            url=primera,
+            description=f"Lista pegada a mano ({len(episodios)} capitulo(s)).",
+            episodes=episodios,
+        )
+
+    async def refresh(self, series: dict) -> list[EpisodeInfo]:
+        # El manifiesto caduca: se conserva el que ya estaba guardado.
+        return [
+            EpisodeInfo(
+                season=1,
+                number=1,
+                title=series.get("title") or "Capitulo",
+                url=series.get("url") or "",
+                external_id=self._external_id(series.get("url") or ""),
+            )
+        ]
+
+    async def resolve(self, series: dict, episode: dict) -> str:
+        url = (episode.get("url") or "").strip()
+        if not url:
+            raise PluginError(
+                "Este capitulo esta en el catalogo pero sin URL de reproduccion. "
+                "Importa su HAR (Ajustes > Importar HAR) o pega sus pistas en la lista."
+            )
+        return url

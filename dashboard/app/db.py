@@ -1,0 +1,173 @@
+"""SQLite access + small helpers. No ORM on purpose: the schema is small."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import sqlite3
+from pathlib import Path
+from typing import Any, Iterable
+
+def _default_data() -> Path:
+    """En Docker los datos viven en /data; en local, junto al proyecto."""
+    env = os.environ.get("DATA_DIR")
+    if env:
+        return Path(env).expanduser()
+    if Path("/data").is_dir() and os.access("/data", os.W_OK):
+        return Path("/data")
+    return Path(__file__).resolve().parent.parent / "data"
+
+
+DATA = _default_data()
+DATA.mkdir(parents=True, exist_ok=True)
+DB_PATH = DATA / "app.db"
+SERIES_DIR = DATA / "Series"
+COOKIES_DIR = DATA / "cookies"
+for d in (SERIES_DIR, COOKIES_DIR):
+    d.mkdir(parents=True, exist_ok=True)
+
+SCHEMA = Path(__file__).with_name("schema.sql").read_text(encoding="utf-8")
+
+
+def now() -> str:
+    return dt.datetime.now().isoformat(timespec="seconds")
+
+
+def conn() -> sqlite3.Connection:
+    c = sqlite3.connect(DB_PATH, timeout=30)
+    c.row_factory = sqlite3.Row
+    c.execute("PRAGMA journal_mode=WAL")
+    c.execute("PRAGMA foreign_keys=ON")
+    return c
+
+
+def q(sql: str, args: Iterable[Any] = ()) -> list[dict]:
+    with conn() as c:
+        return [dict(r) for r in c.execute(sql, tuple(args)).fetchall()]
+
+
+def one(sql: str, args: Iterable[Any] = ()) -> dict | None:
+    rows = q(sql, args)
+    return rows[0] if rows else None
+
+
+def x(sql: str, args: Iterable[Any] = ()) -> int:
+    with conn() as c:
+        cur = c.execute(sql, tuple(args))
+        return cur.lastrowid or cur.rowcount
+
+
+DEFAULT_SETTINGS = {
+    "quality": "720",
+    "audio": "es",
+    "subs": "es",
+    "workers": "2",
+    "cron": "0 4 * * 1",          # lunes 04:00
+    "timezone": "Europe/Madrid",
+    "auto_download": "1",
+    "telegram_token": "",
+    "telegram_chat": "",
+}
+
+PLATFORMS = [
+    # key, name, plugin, kind
+    ("atresplayer", "Atresplayer", "atresplayer", "download"),
+    ("rtve", "RTVE Play", "ytdlp", "download"),
+    ("mitele", "Mitele", "ytdlp", "download"),
+    ("netflix", "Netflix", "tvmaze", "track"),
+    ("disney", "Disney+", "tvmaze", "track"),
+    ("hbo", "Max / HBO", "tvmaze", "track"),
+    ("prime", "Amazon Prime Video", "tvmaze", "track"),
+    ("appletv", "Apple TV+", "tvmaze", "track"),
+    ("filmin", "Filmin", "tvmaze", "track"),
+    ("movistar", "Movistar Plus+", "tvmaze", "track"),
+    ("skyshowtime", "SkyShowtime", "tvmaze", "track"),
+    ("drm", "DRM genérico (DASH)", "dashdrm", "download"),
+    ("primedrm", "Prime Video (DASH con DRM)", "dashdrm", "download"),
+    ("disneydrm", "Disney+ (DASH con DRM)", "dashdrm", "download"),
+]
+
+
+def init() -> None:
+    with conn() as c:
+        c.executescript(SCHEMA)
+        cols = {r["name"] for r in c.execute("PRAGMA table_info(episodes)")}
+        if "got" not in cols:
+            c.execute("ALTER TABLE episodes ADD COLUMN got INTEGER NOT NULL DEFAULT 0")
+            c.execute("UPDATE episodes SET got=1 WHERE status='done'")
+        for key, name, plugin, kind in PLATFORMS:
+            c.execute(
+                "INSERT OR IGNORE INTO platforms(key,name,plugin,kind,enabled,config,created_at)"
+                " VALUES (?,?,?,?,1,'{}',?)",
+                (key, name, plugin, kind, now()),
+            )
+        c.execute("UPDATE platforms SET name='Amazon Prime Video' WHERE key='prime'")
+        for k, v in DEFAULT_SETTINGS.items():
+            c.execute("INSERT OR IGNORE INTO settings(key,value) VALUES (?,?)", (k, v))
+    apply_seed()
+
+
+def settings() -> dict[str, str]:
+    return {r["key"]: r["value"] for r in q("SELECT key,value FROM settings")}
+
+
+def set_setting(key: str, value: str) -> None:
+    x("INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+      (key, value))
+
+
+def log(message: str, level: str = "info", link: str | None = None) -> None:
+    x("INSERT INTO events(ts,level,message,link) VALUES (?,?,?,?)", (now(), level, message, link))
+
+
+def platform_config(platform: dict) -> dict:
+    try:
+        return json.loads(platform.get("config") or "{}")
+    except json.JSONDecodeError:
+        return {}
+
+
+def seed_path() -> Path:
+    env = os.environ.get("SEED_FILE")
+    if env:
+        return Path(env)
+    return Path(__file__).resolve().parent.parent / "config" / "seed.json"
+
+
+def apply_seed() -> None:
+    """Aplica config/seed.json sin pisar lo que ya haya configurado el usuario.
+
+    Sirve para que, tras un `git clone`, el panel arranque con las URLs de
+    licencia y los identificadores ya puestos. Nunca contiene cookies ni CDM.
+    """
+    path = seed_path()
+    if not path.is_file():
+        return
+    try:
+        data = json.loads(path.read_text("utf-8"))
+    except (OSError, ValueError):
+        return
+    if not isinstance(data, dict):
+        return
+
+    for key, nuevo in (data.get("platforms") or {}).items():
+        if not isinstance(nuevo, dict):
+            continue
+        row = one("SELECT * FROM platforms WHERE key=?", (key,))
+        if not row:
+            continue
+        actual = platform_config(row)
+        merged = {**{k: v for k, v in nuevo.items() if v not in ("", None)},
+                  **{k: v for k, v in actual.items() if v not in ("", None)}}
+        if merged != actual:
+            x("UPDATE platforms SET config=? WHERE key=?", (json.dumps(merged), key))
+
+    for key, value in (data.get("settings") or {}).items():
+        if value is None or str(value) == "":
+            continue
+        actual = one("SELECT value FROM settings WHERE key=?", (key,))
+        # Se aplica la semilla solo si sigue en el valor por defecto.
+        if actual is None or actual["value"] == DEFAULT_SETTINGS.get(key):
+            x("INSERT INTO settings(key,value) VALUES (?,?)"
+              " ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, str(value)))

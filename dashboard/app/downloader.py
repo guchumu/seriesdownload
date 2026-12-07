@@ -1,0 +1,721 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import shutil
+from pathlib import Path
+
+from . import db
+
+YTDLP = os.environ.get("YTDLP_BIN") or shutil.which("yt-dlp") or "yt-dlp"
+
+_TOOLS = Path(__file__).resolve().parent.parent / "tools"
+
+
+def _unlink(path: Path) -> None:
+    try:
+        path.unlink()
+    except OSError:
+        pass
+
+
+def _replace(src: Path, dst: Path) -> None:
+    try:
+        if dst.exists():
+            dst.unlink()
+        src.replace(dst)
+    except OSError:
+        pass
+
+
+MEDIA_EXTS = (".mp4", ".m4s", ".m4v", ".cmfv", ".webm", ".ts")
+
+
+def _is_media_url(url: str) -> bool:
+    path = url.split("?", 1)[0].lower()
+    return any(path.endswith(ext) for ext in MEDIA_EXTS)
+
+
+def _is_encrypted(path: Path) -> bool:
+    """True si el MP4 contiene cajas de cifrado CENC (tenc/encv/enca)."""
+    try:
+        with path.open("rb") as fh:
+            data = fh.read(4 * 1024 * 1024)
+    except OSError:
+        return True
+    return any(tag in data for tag in (b"tenc", b"encv", b"enca"))
+
+
+def mp4decrypt_bin() -> str | None:
+    env = os.environ.get("MP4DECRYPT_BIN")
+    if env:
+        return env
+    local = _TOOLS / "mp4decrypt"
+    if local.is_file():
+        return str(local)
+    return shutil.which("mp4decrypt")
+
+
+def ffmpeg_bin() -> str:
+    env = os.environ.get("FFMPEG_BIN")
+    if env:
+        return env
+    local = _TOOLS / "ffmpeg"
+    if local.is_file():
+        return str(local)
+    return shutil.which("ffmpeg") or "ffmpeg"
+
+BAD = '<>:"/\\|?*'
+
+
+def safe_name(name: str) -> str:
+    clean = "".join(c for c in name if c not in BAD).strip().strip(".")
+    return clean[:120] or "serie"
+
+
+class Downloader:
+    def __init__(self) -> None:
+        self.tasks: list[asyncio.Task] = []
+        self.procs: dict[int, asyncio.subprocess.Process] = {}
+        self.cancelled: set[int] = set()
+
+    async def start(self) -> None:
+        # Jobs que quedaron a medias en un reinicio vuelven a la cola.
+        db.x("UPDATE jobs SET status='pending', progress=0 WHERE status='running'")
+        db.x("UPDATE episodes SET status='queued' WHERE status='downloading'")
+        workers = max(1, min(4, int(db.settings().get("workers", "2") or 2)))
+        for i in range(workers):
+            self.tasks.append(asyncio.create_task(self._worker(i)))
+
+    async def stop(self) -> None:
+        for p in list(self.procs.values()):
+            try:
+                p.terminate()
+            except ProcessLookupError:
+                pass
+        for t in self.tasks:
+            t.cancel()
+
+    # ------------------------------------------------------------------
+    async def _worker(self, wid: int) -> None:
+        while True:
+            job = self._claim()
+            if not job:
+                await asyncio.sleep(2)
+                continue
+            try:
+                await self._run(job)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - se refleja en la UI
+                self._fail(job["id"], job["episode_id"], f"Error interno: {exc}")
+
+    def _claim(self) -> dict | None:
+        with db.conn() as c:
+            c.execute("BEGIN IMMEDIATE")
+            row = c.execute(
+                "SELECT id, episode_id FROM jobs WHERE status='pending' ORDER BY id LIMIT 1"
+            ).fetchone()
+            if not row:
+                c.commit()
+                return None
+            c.execute(
+                "UPDATE jobs SET status='running', started_at=?, progress=0 WHERE id=?",
+                (db.now(), row["id"]),
+            )
+            c.execute("UPDATE episodes SET status='downloading', updated_at=? WHERE id=?",
+                      (db.now(), row["episode_id"]))
+            c.commit()
+            return {"id": row["id"], "episode_id": row["episode_id"]}
+
+    # ------------------------------------------------------------------
+    async def _run(self, job: dict) -> None:
+        job_id, ep_id = job["id"], job["episode_id"]
+        episode = db.one("SELECT * FROM episodes WHERE id=?", (ep_id,))
+        if not episode:
+            self._fail(job_id, ep_id, "El capitulo ya no existe.")
+            return
+        series = db.one("SELECT * FROM series WHERE id=?", (episode["series_id"],))
+        platform = db.one("SELECT * FROM platforms WHERE key=?", (series["platform_key"],)) if series else None
+        if not series or not platform:
+            self._fail(job_id, ep_id, "Serie o plataforma borrada.")
+            return
+
+        from . import plugins  # import perezoso para evitar ciclos
+
+        plugin = plugins.get(platform)
+        try:
+            stream = await plugin.resolve(series, episode)
+        except plugins.PluginError as exc:
+            self._fail(job_id, ep_id, str(exc))
+            return
+
+        outdir = db.SERIES_DIR / platform["key"] / safe_name(series["title"]) / f"S{episode['season']:02d}"
+        base = f"S{episode['season']:02d}E{episode['number']:02d}"
+
+        # Contenido protegido con Widevine (Netflix, Prime, Disney+...):
+        # se obtienen las claves con el CDM y se descifra al vuelo con ffmpeg.
+        if platform.get("plugin") == "dashdrm":
+            await self._run_drm(job, series, episode, platform, stream, outdir, base)
+            return
+
+        outdir.mkdir(parents=True, exist_ok=True)
+        quality = int(series.get("quality") or 720)
+        subs = (series.get("subs") or "").strip()
+
+        cmd = [
+            YTDLP, "--no-color", "--newline", "--no-playlist",
+            "-f", f"bv*[height<={quality}]+ba*/b[height<={quality}]/bv*+ba*",
+            "--merge-output-format", "mp4",
+            "--retries", "10", "--fragment-retries", "20", "--concurrent-fragments", "8",
+        ]
+        audio = (series.get("audio") or "").strip()
+        if audio and audio != "any":
+            cmd += ["-S", f"lang:{audio}"]
+        if subs:
+            cmd += ["--write-subs", "--sub-langs", subs, "--sub-format", "vtt"]
+        cmd += ["-o", str(outdir / f"{base}.%(ext)s"), stream]
+
+        self.cancelled.discard(job_id)
+        proc = await asyncio.create_subprocess_exec(
+            *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT
+        )
+        self.procs[job_id] = proc
+
+        tail: list[str] = []
+        last_push = 0.0
+        loop = asyncio.get_running_loop()
+        assert proc.stdout is not None
+        async for raw in proc.stdout:
+            line = raw.decode("utf-8", "replace").rstrip()
+            tail = (tail + [line])[-15:]
+            self._parse_progress(job_id, line)
+            if loop.time() - last_push > 1.5:
+                last_push = loop.time()
+                self._push(job_id, line)
+
+        code = await proc.wait()
+        self.procs.pop(job_id, None)
+
+        if job_id in self.cancelled:
+            self.cancelled.discard(job_id)
+            self._set(job_id, "cancelled", error="Cancelado por el usuario")
+            db.x("UPDATE episodes SET status='new', updated_at=? WHERE id=?", (db.now(), ep_id))
+            return
+
+        final = outdir / f"{base}.mp4"
+        if code != 0 or not final.exists():
+            self._fail(job_id, ep_id, "\n".join(tail[-4:]) or f"yt-dlp salio con codigo {code}")
+            return
+
+        rel = str(final.relative_to(db.DATA))
+        db.x(
+            "UPDATE episodes SET status='done', file=?, size=?, updated_at=? WHERE id=?",
+            (rel, final.stat().st_size, db.now(), ep_id),
+        )
+        db.x(
+            "UPDATE jobs SET status='done', progress=100, finished_at=?, speed=NULL, eta=NULL WHERE id=?",
+            (db.now(), job_id),
+        )
+        db.log(
+            f"Descargado {series['title']} T{episode['season']:02d}E{episode['number']:02d}",
+            "ok",
+            f"/series/{series['id']}",
+        )
+
+    # ------------------------------------------------------------------
+    # Descarga de DASH protegido con Widevine
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _cookie_file_for(platform: dict, cfg: dict) -> Path | None:
+        """Fichero de cookies configurado o, si no, el que haya en la carpeta."""
+        name = (cfg.get("cookies_file") or "").strip()
+        if name:
+            path = db.COOKIES_DIR / name
+            if path.is_file():
+                return path
+        candidates = [platform["key"] + ext for ext in (".txt", ".json")]
+        if platform["key"] == "drm":
+            candidates += ["netflix.txt", "netflix.json", "prime.txt",
+                           "prime.json", "amazon.txt", "amazon.json"]
+        for candidate in candidates:
+            path = db.COOKIES_DIR / candidate
+            if path.is_file():
+                return path
+        return None
+
+    def _drm_config(self, platform: dict) -> dict:
+        from . import drm
+
+        cfg = db.platform_config(platform)
+        headers: dict = {}
+        raw_headers = cfg.get("headers")
+        if isinstance(raw_headers, str) and raw_headers.strip():
+            try:
+                headers = json.loads(raw_headers)
+            except ValueError:
+                headers = {}
+            if not isinstance(headers, dict):
+                headers = {}
+        elif isinstance(raw_headers, dict):
+            headers = raw_headers
+
+        cookies = ""
+        path = self._cookie_file_for(platform, cfg)
+        if path is not None:
+            cookies = drm.parse_cookie_text(path.read_text("utf-8", "ignore"))
+        if not cookies and (cfg.get("cookie") or "").strip():
+            cookies = drm.parse_cookie_text(cfg["cookie"])
+
+        return {
+            "license_url": (cfg.get("license_url") or "").strip(),
+            "pssh": (cfg.get("pssh") or "").strip(),
+            "headers": headers,
+            "cookies": cookies,
+        }
+
+    async def _run_drm(self, job: dict, series: dict, episode: dict, platform: dict,
+                       mpd_url: str, outdir: Path, base: str) -> None:
+        from . import dash, drm
+
+        job_id, ep_id = job["id"], job["episode_id"]
+        outdir.mkdir(parents=True, exist_ok=True)
+        final = outdir / f"{base}.mp4"
+
+        # Pistas sueltas (MP4/fMP4 cifrados) en vez de un manifiesto .mpd.
+        urls = [u for u in (mpd_url or "").split(";") if u.strip()]
+        if urls and all(_is_media_url(u) for u in urls):
+            await self._run_drm_tracks(job, series, episode, platform, urls, outdir, base)
+            return
+
+        cfg = self._drm_config(platform)
+
+        if not cfg["license_url"]:
+            self._fail(job_id, ep_id,
+                       "Falta la URL de licencias. Ajustes > Plataformas > "
+                       "Netflix / Prime > URL de licencias.")
+            return
+
+        # 1) Manifiesto y claves
+        self._push(job_id, "Leyendo el manifiesto y pidiendo claves...")
+        try:
+            mpd_text = await asyncio.to_thread(
+                drm.fetch_mpd, mpd_url, cfg["headers"], cfg["cookies"])
+            manifest = dash.parse_manifest(mpd_text, mpd_url)
+            keys = await asyncio.to_thread(
+                drm.get_keys,
+                license_url=cfg["license_url"],
+                pssh=(drm.pssh_from_string(cfg["pssh"]) if cfg["pssh"]
+                      else drm.pssh_from_mpd(mpd_text)),
+                headers=cfg["headers"],
+                cookies=cfg["cookies"],
+            )
+        except (drm.DrmError, dash.DashError) as exc:
+            self._fail(job_id, ep_id, str(exc))
+            return
+
+        try:
+            (outdir / f"{base}.keys.txt").write_text(keys.as_text(), "utf-8")
+        except OSError:
+            pass
+
+        quality = int(series.get("quality") or 720)
+        lang = (series.get("audio") or "").strip()
+        tracks = dash.pick_tracks(manifest, quality=quality,
+                                  lang="" if lang in ("", "any") else lang)
+        if not tracks:
+            self._fail(job_id, ep_id, "El manifiesto no tiene pistas de video o audio.")
+            return
+
+        # 2) Descarga conservando el cifrado (ffmpeg lo perderia)
+        total_segments = sum(len(t.segments) for t in tracks) or 1
+        self._push(job_id, f"Descargando {total_segments} segmentos "
+                           f"({', '.join(t.kind for t in tracks)})...")
+
+        def report(done: int, total: int, _kind: str) -> None:
+            pct = 5.0 + 70.0 * (done / max(1, total))
+            db.x("UPDATE jobs SET progress=? WHERE id=?", (pct, job_id))
+
+        try:
+            enc_files = await asyncio.to_thread(
+                dash.download,
+                manifest,
+                base_url=mpd_url,
+                out_dir=outdir,
+                prefix=base,
+                tracks=tracks,
+                headers=dict(drm._headers(cfg["headers"], cfg["cookies"])),
+                progress=report,
+            )
+        except dash.DashError as exc:
+            self._fail(job_id, ep_id, str(exc))
+            return
+        if job_id in self.cancelled:
+            self._finish_cancel(job_id, ep_id, final, *enc_files)
+            return
+
+        # 3) Descifrado
+        decrypted: list[Path] = []
+        for index, enc in enumerate(enc_files):
+            if _is_encrypted(enc):
+                self._push(job_id, f"Descifrando pista {index + 1}/{len(enc_files)}...")
+                dst = outdir / f"{base}.dec{index}.mp4"
+                ok = await self._drm_decrypt(job_id, enc, dst, keys.keys)
+                if job_id in self.cancelled:
+                    self._finish_cancel(job_id, ep_id, final, dst, *enc_files)
+                    return
+                if not ok:
+                    self._fail(job_id, ep_id,
+                               "Ninguna clave descifro el contenido. Revisa la licencia, "
+                               "la region de la cuenta o si el manifiesto ha caducado.")
+                    _unlink(enc)
+                    return
+                decrypted.append(dst)
+            else:
+                self._push(job_id, "La pista no venia cifrada.")
+                decrypted.append(enc)
+
+        # 4) Unir pistas
+        db.x("UPDATE jobs SET progress=90 WHERE id=?", (job_id,))
+        ffmpeg = ffmpeg_bin()
+        if len(decrypted) == 1:
+            _replace(decrypted[0], final)
+        else:
+            cmd = [ffmpeg, "-hide_banner", "-y", "-loglevel", "error"]
+            for path in decrypted:
+                cmd += ["-i", str(path)]
+            cmd += ["-c", "copy", "-movflags", "+faststart", str(final)]
+            code = await self._spawn(job_id, cmd)
+            if code != 0 or not final.exists():
+                self._fail(job_id, ep_id, "No se pudieron unir las pistas.")
+                return
+
+        for path in enc_files + decrypted:
+            if path != final:
+                _unlink(path)
+
+        if not final.exists() or final.stat().st_size < 1024:
+            self._fail(job_id, ep_id, "El archivo final quedo vacio.")
+            return
+        if not await self._decodes_cleanly(final):
+            self._fail(job_id, ep_id,
+                       "El archivo final no se decodifica bien (clave incorrecta).")
+            return
+
+        rel = str(final.relative_to(db.DATA))
+        db.x(
+            "UPDATE episodes SET status='done', got=1, file=?, size=?, updated_at=? WHERE id=?",
+            (rel, final.stat().st_size, db.now(), ep_id),
+        )
+        db.x(
+            "UPDATE jobs SET status='done', progress=100, finished_at=?, speed=NULL, eta=NULL"
+            " WHERE id=?",
+            (db.now(), job_id),
+        )
+        db.log(
+            f"Descargado {series['title']} T{episode['season']:02d}E{episode['number']:02d}"
+            f" ({len(keys.keys)} clave(s) Widevine)",
+            "ok",
+            f"/series/{series['id']}",
+        )
+
+    async def _run_drm_tracks(self, job: dict, series: dict, episode: dict,
+                              platform: dict, urls: list[str], outdir: Path,
+                              base: str) -> None:
+        """Descarga pistas MP4 directas (video y/o audio), las descifra y las une."""
+        import httpx
+
+        from . import drm
+
+        job_id, ep_id = job["id"], job["episode_id"]
+        cfg = self._drm_config(platform)
+        final = outdir / f"{base}.mp4"
+
+        headers = drm._headers(cfg["headers"], cfg["cookies"])
+        descargados: list[Path] = []
+        # Se pide una pista por peticion; el progreso se reparte por bytes.
+        total_urls = len(urls)
+        for index, url in enumerate(urls):
+            enc = outdir / f"{base}.enc{index}.mp4"
+            self._push(job_id, f"Descargando pista {index + 1}/{total_urls}...")
+            try:
+                size = await asyncio.to_thread(
+                    self._download_track, url, enc, headers, job_id, index, total_urls
+                )
+            except drm.DrmError as exc:
+                self._fail(job_id, ep_id, str(exc))
+                return
+            self._push(job_id, f"Pista {index + 1}: {size / 1048576:.1f} MB")
+            descargados.append(enc)
+
+        if job_id in self.cancelled:
+            self._finish_cancel(job_id, ep_id, final, *descargados)
+            return
+
+        encrypted = [path for path in descargados if _is_encrypted(path)]
+        if encrypted:
+            if not cfg["license_url"]:
+                self._fail(job_id, ep_id,
+                           "El contenido va cifrado y falta la URL de licencias. "
+                           "Ajustes > Plataformas > URL de licencias (o importa el HAR).")
+                return
+            try:
+                pssh = drm.pssh_from_mp4(encrypted[0].read_bytes()[:8 * 1024 * 1024])
+            except drm.DrmError as exc:
+                self._fail(job_id, ep_id, str(exc))
+                return
+            self._push(job_id, "Pidiendo claves al servidor de licencias...")
+            try:
+                keys = await asyncio.to_thread(
+                    drm.get_keys, license_url=cfg["license_url"], pssh=pssh,
+                    headers=cfg["headers"], cookies=cfg["cookies"],
+                )
+            except drm.DrmError as exc:
+                self._fail(job_id, ep_id, str(exc))
+                return
+            try:
+                (outdir / f"{base}.keys.txt").write_text(keys.as_text(), "utf-8")
+            except OSError:
+                pass
+
+            descifrados: list[Path] = []
+            for index, path in enumerate(descargados):
+                if not _is_encrypted(path):
+                    descifrados.append(path)
+                    continue
+                dst = outdir / f"{base}.dec{index}.mp4"
+                self._push(job_id, f"Descifrando pista {index + 1}...")
+                if not await self._drm_decrypt(job_id, path, dst, keys.keys):
+                    self._fail(job_id, ep_id,
+                               "Ninguna clave descifro las pistas. Revisa licencia o region.")
+                    return
+                descifrados.append(dst)
+            descargados = descifrados
+
+        if job_id in self.cancelled:
+            self._finish_cancel(job_id, ep_id, final, *descargados)
+            return
+
+        if len(descargados) == 1:
+            _replace(descargados[0], final)
+        else:
+            ffmpeg = ffmpeg_bin()
+            cmd = [ffmpeg, "-hide_banner", "-y", "-loglevel", "error"]
+            for path in descargados:
+                cmd += ["-i", str(path)]
+            cmd += ["-c", "copy", "-movflags", "+faststart", str(final)]
+            if await self._spawn(job_id, cmd) != 0 or not final.exists():
+                self._fail(job_id, ep_id, "No se pudieron unir las pistas.")
+                return
+
+        for path in descargados:
+            if path != final:
+                _unlink(path)
+
+        if not final.exists() or final.stat().st_size < 1024:
+            self._fail(job_id, ep_id, "El archivo final quedo vacio.")
+            return
+        if not await self._decodes_cleanly(final):
+            self._fail(job_id, ep_id, "El resultado no se decodifica (clave incorrecta).")
+            return
+
+        rel = str(final.relative_to(db.DATA))
+        db.x("UPDATE episodes SET status='done', got=1, file=?, size=?, updated_at=? WHERE id=?",
+             (rel, final.stat().st_size, db.now(), ep_id))
+        db.x("UPDATE jobs SET status='done', progress=100, finished_at=?, speed=NULL, eta=NULL"
+             " WHERE id=?", (db.now(), job_id))
+        db.log(f"Descargado {series['title']} T{episode['season']:02d}E{episode['number']:02d}",
+               "ok", f"/series/{series['id']}")
+
+    def _download_track(self, url: str, dest: Path, headers: dict, job_id: int,
+                        index: int, total_urls: int) -> float:
+        """Descarga una pista con httpx y actualiza el progreso por bytes."""
+        import httpx
+
+        from . import drm
+
+        try:
+            with httpx.Client(timeout=60, follow_redirects=True, headers=headers) as client:
+                with client.stream("GET", url) as resp:
+                    if resp.status_code >= 400:
+                        raise drm.DrmError(
+                            f"La pista devolvio HTTP {resp.status_code}. "
+                            "El token caduca: captura la URL otra vez."
+                        )
+                    total = int(resp.headers.get("content-length") or 0)
+                    done = 0
+                    with dest.open("wb") as fh:
+                        for chunk in resp.iter_bytes(1024 * 512):
+                            fh.write(chunk)
+                            done += len(chunk)
+                            if total:
+                                pct = (index + done / total) / total_urls * 70.0
+                                db.x("UPDATE jobs SET progress=? WHERE id=?", (min(70.0, pct), job_id))
+        except httpx.HTTPError as exc:
+            raise drm.DrmError(f"No se pudo descargar la pista: {exc}") from exc
+        return dest.stat().st_size
+
+    def _drm_duration(self, mpd_url: str) -> float | None:
+        """Duracion en segundos leyendo mediaPresentationDuration del MPD."""
+        import re as _re
+
+        from . import drm
+
+        try:
+            text = drm.fetch_mpd(mpd_url)
+        except drm.DrmError:
+            return None
+        m = _re.search(r'mediaPresentationDuration="([^"]+)"', text)
+        if not m:
+            return None
+        parts = _re.match(
+            r"P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?", m.group(1)
+        )
+        if not parts:
+            return None
+        d, h, mi, se = parts.groups()
+        total = (int(d or 0) * 86400 + int(h or 0) * 3600 + int(mi or 0) * 60 + float(se or 0))
+        return total or None
+
+    async def _spawn(self, job_id: int, cmd: list[str], duration: float | None = None,
+                     drop: Path | None = None) -> int:
+        """Ejecuta un proceso leyendo el progreso de ffmpeg."""
+        proc = await asyncio.create_subprocess_exec(
+            *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT
+        )
+        self.procs[job_id] = proc
+        tail: list[str] = []
+        assert proc.stdout is not None
+        async for raw in proc.stdout:
+            line = raw.decode("utf-8", "replace").strip()
+            if not line:
+                continue
+            if line.startswith("out_time_us=") and duration:
+                try:
+                    pct = min(99.0, float(line.split("=", 1)[1]) / 1e6 / duration * 100)
+                    db.x("UPDATE jobs SET progress=? WHERE id=?", (pct, job_id))
+                except (ValueError, ZeroDivisionError):
+                    pass
+            elif not line.startswith(("frame=", "fps=", "bitrate=", "total_size=",
+                                      "out_time=", "out_time_us=", "out_time_ms=",
+                                      "speed=", "progress=", "dup_frames=",
+                                      "drop_frames=", "stream_")):
+                tail = (tail + [line])[-12:]
+        code = await proc.wait()
+        self.procs.pop(job_id, None)
+        if tail:
+            self._push(job_id, "\n".join(tail[-3:]))
+        return code
+
+    async def _drm_decrypt(self, job_id: int, src: Path, dst: Path,
+                           keys: list[tuple[str, str]]) -> bool:
+        """Descifra CENC y valida el resultado decodificando unos fotogramas.
+
+        Una clave incorrecta no da error: produce video corrupto, por eso se
+        prueba clave a clave con ffmpeg y se comprueba el resultado.
+        """
+        ffmpeg = ffmpeg_bin()
+        for _kid, key in keys:
+            if dst.exists():
+                dst.unlink()
+            cmd = [ffmpeg, "-hide_banner", "-y", "-loglevel", "error",
+                   "-decryption_key", key, "-i", str(src), "-c", "copy", str(dst)]
+            code = await self._spawn(job_id, cmd)
+            if code == 0 and await self._decodes_cleanly(dst):
+                return True
+
+        mp4decrypt = mp4decrypt_bin()
+        if mp4decrypt:
+            if dst.exists():
+                dst.unlink()
+            cmd = [mp4decrypt]
+            for kid, key in keys:
+                cmd += ["--key", f"{kid}:{key}" if kid else key]
+            cmd += [str(src), str(dst)]
+            code = await self._spawn(job_id, cmd)
+            if code == 0 and await self._decodes_cleanly(dst):
+                return True
+        return False
+
+    async def _decodes_cleanly(self, path: Path) -> bool:
+        """Decodifica unos fotogramas y comprueba que no haya errores."""
+        if not path.exists() or path.stat().st_size < 1024:
+            return False
+        ffmpeg = ffmpeg_bin()
+        proc = await asyncio.create_subprocess_exec(
+            ffmpeg, "-hide_banner", "-v", "error", "-i", str(path),
+            "-frames:v", "25", "-f", "null", "-",
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            _, err = await asyncio.wait_for(proc.communicate(), timeout=180)
+        except asyncio.TimeoutError:
+            proc.kill()
+            return False
+        text = (err or b"").decode("utf-8", "replace").lower()
+        bad = ("error while decoding", "invalid data", "corrupt",
+               "failed to read", "out of range", "no frame!")
+        return proc.returncode == 0 and not any(token in text for token in bad)
+
+    def _finish_cancel(self, job_id: int, ep_id: int, *paths: Path) -> None:
+        self.cancelled.discard(job_id)
+        self._set(job_id, "cancelled", error="Cancelado por el usuario")
+        db.x("UPDATE episodes SET status='new', updated_at=? WHERE id=?", (db.now(), ep_id))
+        for path in paths:
+            _unlink(path)
+
+    # ------------------------------------------------------------------
+    def _parse_progress(self, job_id: int, line: str) -> None:
+        if "[download]" not in line or "%" not in line:
+            return
+        try:
+            chunk = line.split("[download]", 1)[1].strip()
+            pct = float(chunk.split("%", 1)[0].strip())
+        except (ValueError, IndexError):
+            return
+        speed = eta = None
+        if " at " in chunk:
+            rest = chunk.split(" at ", 1)[1].strip()
+            parts = rest.split()
+            if parts:
+                speed = parts[0]
+            if "ETA" in rest:
+                eta = rest.split("ETA", 1)[1].strip()
+        db.x("UPDATE jobs SET progress=?, speed=?, eta=? WHERE id=?", (pct, speed, eta, job_id))
+
+    def _push(self, job_id: int, line: str) -> None:
+        db.x("UPDATE jobs SET log=? WHERE id=?", ("\n".join([line])[:2000], job_id))
+
+    def _set(self, job_id: int, status: str, error: str | None = None) -> None:
+        db.x("UPDATE jobs SET status=?, error=?, finished_at=? WHERE id=?",
+             (status, error, db.now(), job_id))
+
+    def _fail(self, job_id: int, ep_id: int, message: str) -> None:
+        self._set(job_id, "error", message[:1500])
+        db.x("UPDATE episodes SET status='error', updated_at=? WHERE id=?", (db.now(), ep_id))
+        db.log(f"Fallo al descargar: {message[:300]}", "error")
+
+    def cancel(self, job_id: int) -> bool:
+        job = db.one("SELECT * FROM jobs WHERE id=?", (job_id,))
+        if not job:
+            return False
+        if job["status"] == "pending":
+            self._set(job_id, "cancelled", error="Cancelado por el usuario")
+            db.x("UPDATE episodes SET status='new' WHERE id=?", (job["episode_id"],))
+            return True
+        self.cancelled.add(job_id)
+        proc = self.procs.get(job_id)
+        if proc:
+            proc.terminate()
+        return True
+
+    def requeue_errors(self) -> int:
+        rows = db.q("SELECT id, episode_id FROM jobs WHERE status='error'")
+        for r in rows:
+            db.x("UPDATE jobs SET status='pending', error=NULL, progress=0 WHERE id=?", (r["id"],))
+            db.x("UPDATE episodes SET status='queued' WHERE id=?", (r["episode_id"],))
+        return len(rows)
+
+
+downloader = Downloader()
