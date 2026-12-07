@@ -254,6 +254,17 @@ El `deviceID` se guarda automáticamente al importar el cURL/HAR de la licencia
 con `PRIME_DEBUG=1` para guardar `/data/prime_playback.json` y poder ajustar el
 parser.
 
+### Varios audios y subtítulos en un solo fichero
+
+- `audio` y `subs` del perfil aceptan listas separadas por comas (`es,en`);
+  vacío o `any` significa todas.
+- La sonda `app/mp4probe.py` lee `hdlr`/`mdhd` del MP4: clasifica cada pista
+  (vídeo/audio/subtítulo) y saca su idioma, así que las etiquetas salen bien.
+- Se unen con ffmpeg en **MKV** cuando hay más de un audio o subtítulos, y en MP4
+  cuando solo hay uno. Los subtítulos se convierten a SRT al incrustarlos.
+- En DASH se bajan las pistas de texto del propio manifiesto; en pistas directas
+  se aceptan URLs `.vtt/.ttml/.srt` (o ficheros locales) junto a las de vídeo.
+
 ### Pistas MP4 directas (así sirve Prime)
 
 Prime no siempre entrega un `.mpd`: el reproductor pide pistas sueltas

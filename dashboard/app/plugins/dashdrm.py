@@ -19,6 +19,7 @@ from .base import BasePlugin, EpisodeInfo, PluginError, SeriesInfo
 
 MANIFEST_HINTS = (".mpd", ".ism/manifest", "manifest(", "manifest.mpd", ".m3u8")
 MEDIA_HINTS = (".mp4", ".m4s", ".m4v", ".cmfv", ".webm", ".ts")
+SUBS_HINTS = (".vtt", ".ttml", ".srt", ".dfxp", ".xml")
 URL_RE = re.compile(r"https?://[^\s'\"<>]+", re.I)
 FICHAS = ("netflix.com", "primevideo.com", "amazon.", "disneyplus.com", "max.com",
           "hbomax.com", "filmin.es", "movistar", "appletv")
@@ -61,10 +62,11 @@ class DashDrmPlugin(BasePlugin):
 
     # -- API del plugin ----------------------------------------------------
     @staticmethod
-    def _urls(blob: str) -> tuple[str, list[str]]:
-        """Separa (manifiesto, [pistas directas]) de un pegado o cURL."""
+    def _urls(blob: str) -> tuple[str, list[str], list[str]]:
+        """Separa (manifiesto, pistas, subtitulos) de un pegado o cURL."""
         manifest = ""
         medias: list[str] = []
+        subs: list[str] = []
         for match in URL_RE.finditer(blob):
             url = match.group(0).rstrip("\\,;")
             low = url.lower()
@@ -72,9 +74,12 @@ class DashDrmPlugin(BasePlugin):
                 manifest = url
                 continue
             path = low.split("?", 1)[0]
+            if any(path.endswith(ext) for ext in SUBS_HINTS) and url not in subs:
+                subs.append(url)
+                continue
             if any(path.endswith(ext) for ext in MEDIA_HINTS) and url not in medias:
                 medias.append(url)
-        return manifest, medias
+        return manifest, medias, subs
 
     @classmethod
     def _extraer_mpd(cls, blob: str) -> str:
@@ -85,13 +90,15 @@ class DashDrmPlugin(BasePlugin):
         if len(lineas) > 1:
             return self._browse_lista(lineas)
         clean, _frag = self._split(url)
-        manifest, medias = self._urls(url)
+        manifest, medias, sub_urls = self._urls(url)
         if not manifest and medias:
             # Pistas sueltas (MP4/fMP4 cifrados): se guardan juntas con ";".
             # El titulo va tras el ultimo '#', fuera de las URLs.
             resto = url.rsplit("#", 1)[1] if "#" in url else ""
             titulo = resto.strip() or _frag or self._title(medias[0], "Capitulo")
             joined = ";".join(medias)
+            if sub_urls:
+                joined += "\n" + ";".join(sub_urls)
             ep = EpisodeInfo(season=1, number=1, title=titulo, url=joined,
                              external_id=self._external_id(medias[0]))
             return SeriesInfo(external_id=self._external_id(medias[0]), title=titulo,
@@ -123,7 +130,7 @@ class DashDrmPlugin(BasePlugin):
             ]
             ident = "prime:" + (cat.page_id or hashlib.sha1(cat.title.encode()).hexdigest()[:16])
             return SeriesInfo(
-                external_id=ident, title=cat.title, url=url,
+                external_id=ident, title=cat.title, url=url, poster=cat.poster,
                 description=f"Catálogo Prime ({len(episodios)} capítulos). "
                             "Cada capítulo necesita su captura de reproducción.",
                 episodes=episodios,
@@ -175,7 +182,26 @@ class DashDrmPlugin(BasePlugin):
         primera = ""
 
         for indice, linea in enumerate(lineas, start=1):
-            manifest, medias = self._urls(linea)
+            manifest, medias, sub_linea = self._urls(linea)
+
+            # Cada linea puede ser una ficha de Prime (temporada distinta).
+            if not manifest and not medias and "primevideo" in linea.lower():
+                from .. import prime as prime_mod
+
+                try:
+                    cat = prime_mod.catalog_from_page(linea)
+                except prime_mod.PrimeError as exc:
+                    raise PluginError(str(exc)) from exc
+                if not titulo_serie:
+                    titulo_serie = cat.title
+                if cat.poster and not primera:
+                    primera = f"prime-poster::{cat.poster}"
+                for cap in cat.episodes:
+                    episodios.append(EpisodeInfo(
+                        season=cap.season, number=cap.number, title=cap.title,
+                        url="", external_id=cap.entity_id))
+                continue
+
             if not manifest and not medias:
                 continue
             fragmento = linea.rsplit("#", 1)[1].strip() if "#" in linea else ""
@@ -183,6 +209,8 @@ class DashDrmPlugin(BasePlugin):
             if not titulo_serie and fragmento:
                 titulo_serie = titulo
             url = manifest or ";".join(medias)
+            if sub_linea and not manifest:
+                url += "\n" + ";".join(sub_linea)
             primera = primera or url
             episodios.append(EpisodeInfo(season=season, number=number, title=titulo,
                                          url=url, external_id=""))
@@ -193,7 +221,15 @@ class DashDrmPlugin(BasePlugin):
                 "capitulo: <url .mpd o url .mp4 de video + audio> #Serie T1E1"
             )
 
+        poster = ""
+        if primera.startswith("prime-poster::"):
+            poster, primera = primera.split("::", 1)[1], ""
         titulo_serie = titulo_serie or self._title(primera, "Serie")
+        # Quitar duplicados (misma temporada y capitulo pegados dos veces).
+        unicos: dict[tuple[int, int], EpisodeInfo] = {}
+        for ep in episodios:
+            unicos.setdefault((ep.season, ep.number), ep)
+        episodios = list(unicos.values())
         for ep in episodios:
             if ep.title.strip().lower() == titulo_serie.strip().lower():
                 ep.title = f"T{ep.season:02d}E{ep.number:02d}"
@@ -203,6 +239,7 @@ class DashDrmPlugin(BasePlugin):
             external_id=ident,
             title=titulo_serie,
             url=primera,
+            poster=poster,
             description=f"Lista pegada a mano ({len(episodios)} capitulo(s)).",
             episodes=episodios,
         )

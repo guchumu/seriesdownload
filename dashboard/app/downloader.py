@@ -33,6 +33,33 @@ def _replace(src: Path, dst: Path) -> None:
 MEDIA_EXTS = (".mp4", ".m4s", ".m4v", ".cmfv", ".webm", ".ts")
 
 
+_LANGS = ("es", "en", "fr", "de", "it", "pt", "ca", "eu", "gl", "ja", "ko", "zh",
+          "ru", "ar", "hi", "nl", "pl", "tr", "sv", "da", "fi", "el", "he", "cs")
+
+# MP4/Matroska esperan ISO-639-2 (tres letras) en las etiquetas de idioma.
+_ISO639_2 = {
+    "es": "spa", "en": "eng", "fr": "fra", "de": "deu", "it": "ita", "pt": "por",
+    "ca": "cat", "eu": "eus", "gl": "glg", "ja": "jpn", "ko": "kor", "zh": "zho",
+    "ru": "rus", "ar": "ara", "hi": "hin", "nl": "nld", "pl": "pol", "tr": "tur",
+    "sv": "swe", "da": "dan", "fi": "fin", "el": "ell", "he": "heb", "cs": "ces",
+}
+
+
+def _iso3(code: str) -> str:
+    return _ISO639_2.get((code or "").lower(), code or "und")
+
+
+def _lang_from_name(name: str) -> str:
+    """Intenta sacar el idioma del nombre del fichero de subtítulos."""
+    import re as _re
+
+    low = name.lower()
+    for code in _LANGS:
+        if _re.search(rf"(^|[._-]){code}([._-]|$)", low):
+            return code
+    return "und"
+
+
 def _is_media_url(url: str) -> bool:
     path = url.split("?", 1)[0].lower()
     return any(path.endswith(ext) for ext in MEDIA_EXTS)
@@ -330,7 +357,10 @@ class Downloader:
             return
 
         # Pistas sueltas (MP4/fMP4 cifrados) en vez de un manifiesto .mpd.
-        urls = [u for u in (mpd_url or "").split(";") if u.strip()]
+        # Formato: "pista1;pista2" y, si hay, una segunda linea con subtitulos.
+        partes = (mpd_url or "").split("\n", 1)
+        urls = [u for u in partes[0].split(";") if u.strip()]
+        sub_urls = [u for u in partes[1].split(";") if u.strip()] if len(partes) > 1 else []
         if urls and all(_is_media_url(u) for u in urls):
             await self._run_drm_tracks(job, series, episode, platform, urls, outdir, base)
             return
@@ -369,8 +399,7 @@ class Downloader:
 
         quality = int(series.get("quality") or 720)
         lang = (series.get("audio") or "").strip()
-        tracks = dash.pick_tracks(manifest, quality=quality,
-                                  lang="" if lang in ("", "any") else lang)
+        tracks = dash.pick_tracks(manifest, quality=quality, lang=lang, all_audio=True)
         if not tracks:
             self._fail(job_id, ep_id, "El manifiesto no tiene pistas de video o audio.")
             return
@@ -423,8 +452,14 @@ class Downloader:
                 self._push(job_id, "La pista no venia cifrada.")
                 decrypted.append(enc)
 
-        # 4) Unir pistas
+        # 4) Unir pistas (varios audios y subtitulos si los hay)
         db.x("UPDATE jobs SET progress=90 WHERE id=?", (job_id,))
+        if sub_urls or len(descargados) > 2:
+            await self._mux_multitrack(job_id, ep_id, descargados,
+                                       subs_locales + sub_urls,
+                                       outdir, base, final, series)
+            return
+
         ffmpeg = ffmpeg_bin()
         if len(decrypted) == 1:
             _replace(decrypted[0], final)
@@ -469,7 +504,8 @@ class Downloader:
 
     async def _run_drm_tracks(self, job: dict, series: dict, episode: dict,
                               platform: dict, urls: list[str], outdir: Path,
-                              base: str, cfg: dict | None = None) -> None:
+                              base: str, cfg: dict | None = None,
+                              sub_urls: list[str] | None = None) -> None:
         """Descarga pistas MP4 directas (video y/o audio), las descifra y las une."""
         import httpx
 
@@ -477,6 +513,7 @@ class Downloader:
 
         job_id, ep_id = job["id"], job["episode_id"]
         cfg = cfg or self._drm_config(platform)
+        sub_urls = sub_urls or []
         final = outdir / f"{base}.mp4"
 
         headers = drm._headers(cfg["headers"], cfg["cookies"])
@@ -589,6 +626,139 @@ class Downloader:
              " WHERE id=?", (db.now(), job_id))
         db.log(f"Descargado {series['title']} T{episode['season']:02d}E{episode['number']:02d}",
                "ok", f"/series/{series['id']}")
+
+    def _norm_subs(self, files: list[Path]) -> list[Path]:
+        """Renombra los subtítulos descargados según su contenido real."""
+        out: list[Path] = []
+        for path in files:
+            try:
+                head = path.read_bytes()[:400]
+            except OSError:
+                continue
+            destino = path
+            if b"WEBVTT" in head:
+                destino = path.with_suffix(".vtt")
+            elif head.lstrip().startswith(b"<") or b"<tt" in head:
+                destino = path.with_suffix(".ttml")
+            else:
+                continue
+            if destino != path:
+                try:
+                    path.replace(destino)
+                except OSError:
+                    continue
+            out.append(destino)
+        return out
+
+    async def _mux_multitrack(self, job_id: int, ep_id: int, files: list[Path],
+                              sub_urls: list[str], outdir: Path, base: str,
+                              final: Path, series: dict) -> None:
+        """Une vídeo + varios audios + subtítulos en un solo fichero."""
+        import httpx
+
+        from . import mp4probe
+
+        video: Path | None = None
+        audios: list[tuple[Path, str]] = []
+        for path in files:
+            kind = mp4probe.kind_of(path)
+            if kind == "video" and video is None:
+                video = path
+            elif kind == "audio":
+                audios.append((path, mp4probe.audio_language(path)))
+            elif video is None:
+                video = path  # sin datos: se usa como pista principal
+
+        if video is None and audios:
+            video = audios.pop(0)[0]
+
+        # Filtrar por los idiomas pedidos en el perfil de la serie.
+        pedidos = [x.strip() for x in (series.get("audio") or "").split(",") if x.strip()]
+        if pedidos and pedidos != ["any"]:
+            filtrados = [(p, l) for p, l in audios if not l or l in pedidos]
+            audios = filtrados or audios
+
+        self._push(job_id, f"Pistas: 1 vídeo, {len(audios)} audio(s)")
+
+        # Subtítulos: se descargan aparte y se convierten a SRT al unir.
+        subs: list[Path] = []
+        headers = {"User-Agent": "Mozilla/5.0", "Accept": "*/*"}
+        for index, url in enumerate(sub_urls):
+            local = Path(url)
+            if local.is_file():
+                subs.append(local)
+                continue
+            suffix = ".vtt" if ".vtt" in url.lower() else ".ttml" if "ttml" in url.lower() else ".srt"
+            destino = outdir / f"{base}.sub{index}{suffix}"
+            try:
+                with httpx.Client(timeout=60, follow_redirects=True, headers=headers) as client:
+                    data = client.get(url).content
+                destino.write_bytes(data)
+                if len(data) >= 10:
+                    subs.append(destino)
+            except (httpx.HTTPError, OSError):
+                continue
+        if sub_urls:
+            self._push(job_id, f"Subtítulos: {len(subs)}/{len(sub_urls)} descargados")
+
+        if not video:
+            self._fail(job_id, ep_id, "No se reconoció ninguna pista de vídeo.")
+            return
+
+        contenedor = final.with_suffix(".mkv") if (len(audios) > 1 or subs) else final
+        ffmpeg = ffmpeg_bin()
+
+        async def mux(salida: Path, con_subs: bool) -> int:
+            cmd = [ffmpeg, "-hide_banner", "-y", "-loglevel", "error", "-i", str(video)]
+            for path, _lang in audios:
+                cmd += ["-i", str(path)]
+            if con_subs:
+                for path in subs:
+                    cmd += ["-i", str(path)]
+            cmd += ["-map", "0:v:0"]
+            for i in range(len(audios)):
+                cmd += ["-map", f"{i + 1}:a:0"]
+            if con_subs:
+                for j in range(len(subs)):
+                    cmd += ["-map", f"{1 + len(audios) + j}:s:0"]
+            cmd += ["-c:v", "copy", "-c:a", "copy"]
+            if con_subs:
+                cmd += ["-c:s", "srt"]
+            for i, (_p, lang) in enumerate(audios):
+                if lang:
+                    cmd += [f"-metadata:s:a:{i}", f"language={_iso3(lang)}"]
+            if con_subs:
+                for j, path in enumerate(subs):
+                    cmd += [f"-metadata:s:s:{j}",
+                            f"language={_iso3(_lang_from_name(path.name))}"]
+            if salida.suffix.lower() == ".mp4":
+                cmd += ["-movflags", "+faststart"]
+            cmd += [str(salida)]
+            return await self._spawn(job_id, cmd)
+
+        code = await mux(contenedor, bool(subs))
+        if code != 0 and subs:
+            self._push(job_id, "No se pudieron incrustar los subtítulos; se unen solo audio y vídeo.")
+            code = await mux(contenedor, False)
+
+        if code != 0 or not contenedor.exists() or contenedor.stat().st_size < 1024:
+            self._fail(job_id, ep_id, "No se pudieron unir las pistas.")
+            return
+        if not await self._decodes_cleanly(contenedor):
+            self._fail(job_id, ep_id, "El fichero final no decodifica bien.")
+            return
+
+        for path in files + subs:
+            if path != contenedor:
+                _unlink(path)
+
+        rel = str(contenedor.relative_to(db.DATA))
+        db.x("UPDATE episodes SET status='done', got=1, file=?, size=?, updated_at=? WHERE id=?",
+             (rel, contenedor.stat().st_size, db.now(), ep_id))
+        db.x("UPDATE jobs SET status='done', progress=100, finished_at=?, speed=NULL, eta=NULL"
+             " WHERE id=?", (db.now(), job_id))
+        db.log(f"Descargado {series['title']} (vídeo + {len(audios)} audio(s) "
+               f"+ {len(subs)} subtítulo(s))", "ok", f"/series/{series['id']}")
 
     def _download_track(self, url: str, dest: Path, headers: dict, job_id: int,
                         index: int, total_urls: int) -> float:

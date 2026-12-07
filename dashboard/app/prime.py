@@ -44,6 +44,8 @@ class PrimeCatalog:
     title: str
     page_id: str
     episodes: list["PrimeEpisode"]
+    poster: str = ""
+    seasons: list[int] = field(default_factory=list)
 
 
 @dataclass
@@ -271,6 +273,21 @@ def catalog_from_page(gti_or_url: str, timeout: float = 30.0,
 
     season_default = next(iter(temporadas.values()), 1)
 
+    poster = ""
+    for _k, n in nodos.items():
+        if n.get("titleType") == "season":
+            imgs = n.get("images") or {}
+            poster = (imgs.get("covershot") or imgs.get("packshot")
+                      or imgs.get("coverImage") or "")
+            if poster:
+                break
+    if not poster:
+        for _k, n in nodos.items():
+            imgs = n.get("images") or {}
+            poster = imgs.get("packshot") or imgs.get("coverImage") or ""
+            if poster:
+                break
+
     capitulos: list[PrimeEpisode] = []
     for key, node in nodos.items():
         if node.get("titleType") != "episode":
@@ -293,7 +310,9 @@ def catalog_from_page(gti_or_url: str, timeout: float = 30.0,
         pagina = next((k for k, n in nodos.items() if n.get("titleType") == "season"), gti)
 
     capitulos.sort(key=lambda e: (e.season, e.number))
-    return PrimeCatalog(title=series, page_id=pagina or gti, episodes=capitulos)
+    temporadas_vistas = sorted({e.season for e in capitulos})
+    return PrimeCatalog(title=series, page_id=pagina or gti, episodes=capitulos,
+                        poster=poster, seasons=temporadas_vistas)
 
 
 def _series_from_state(estado: dict) -> str:

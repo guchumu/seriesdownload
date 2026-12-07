@@ -228,3 +228,20 @@ input[type="file"]::file-selector-button:hover { background: #24303f; }
   margin-top: 2rem; padding-top: 1rem; border-top: 1px solid var(--sd-line);
   color: var(--sd-dim); font-size: .76rem; text-align: center;
 }
+
+/* --- caratulas --- */
+.thumb {
+  width: 46px; height: 64px; object-fit: cover; border-radius: 7px;
+  border: 1px solid var(--sd-line); background: var(--sd-panel-2);
+  display: block;
+}
+.poster {
+  width: 132px; border-radius: 12px; border: 1px solid var(--sd-line);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .35); display: block;
+}
+.thumb-ph {
+  width: 46px; height: 64px; border-radius: 7px; border: 1px dashed var(--sd-line);
+  display: flex; align-items: center; justify-content: center;
+  color: var(--sd-dim); font-size: .65rem; text-align: center;
+}
+.serie-row { display: flex; align-items: center; gap: .65rem; }

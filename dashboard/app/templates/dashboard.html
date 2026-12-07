@@ -45,10 +45,11 @@
 <h2 style="margin-top:1.4rem">Últimas series</h2>
 {% if series %}
 <table>
-  <thead><tr><th>Serie</th><th>Plataforma</th><th>Progreso</th><th></th></tr></thead>
+  <thead><tr><th style="width:60px"></th><th>Serie</th><th>Plataforma</th><th>Progreso</th><th></th></tr></thead>
   <tbody>
   {% for s in series %}
     <tr>
+      <td>{% if s.poster %}<img class="thumb" src="{{ s.poster }}" alt="" loading="lazy">{% else %}<div class="thumb-ph">{{ s.title[:2] }}</div>{% endif %}</td>
       <td><a href="/series/{{ s.id }}">{{ s.title }}</a></td>
       <td><span class="pill">{{ s.platform_name }}</span></td>
       <td>{{ s.done }}/{{ s.total }}

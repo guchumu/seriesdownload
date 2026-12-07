@@ -253,7 +253,7 @@ def _fill_list(track: Track, lst, base_url: str, rep_base: str) -> None:
 # Seleccion de pistas
 # --------------------------------------------------------------------------
 def pick_tracks(manifest: Manifest, quality: int = 1080,
-                lang: str = "") -> list[Track]:
+                lang: str = "", all_audio: bool = False) -> list[Track]:
     video = [t for t in manifest.tracks if t.kind == "video"]
     audio = [t for t in manifest.tracks if t.kind == "audio"]
 
@@ -263,12 +263,23 @@ def pick_tracks(manifest: Manifest, quality: int = 1080,
         # Dentro de la mejor calidad, preferir MP4 (el remux final es MP4).
         chosen.append(max(fits, key=lambda t: (t.mp4, t.height, t.bandwidth)))
     if audio:
-        if lang:
-            matches = [t for t in audio if t.lang.lower().startswith(lang.lower())]
+        pedidos = [x.strip().lower() for x in (lang or "").split(",") if x.strip()]
+        pool = audio
+        if pedidos and pedidos != ["any"]:
+            matches = [t for t in audio
+                       if any(t.lang.lower().startswith(p) for p in pedidos)]
             pool = matches or audio
+        compatibles = [t for t in pool if t.mp4] or pool
+        if all_audio:
+            vistos: set[str] = set()
+            for track in sorted(compatibles, key=lambda t: t.bandwidth, reverse=True):
+                clave = (track.lang or "").lower()
+                if clave in vistos:
+                    continue
+                vistos.add(clave)
+                chosen.append(track)
         else:
-            pool = audio
-        chosen.append(max(pool, key=lambda t: (t.mp4, t.bandwidth)))
+            chosen.append(max(pool, key=lambda t: (t.mp4, t.bandwidth)))
     return chosen
 
 
@@ -308,3 +319,16 @@ def _get(client: httpx.Client, url: str) -> bytes:
     if resp.status_code >= 400:
         raise DashError(f"Segmento con HTTP {resp.status_code}: {url[:120]}")
     return resp.content
+
+
+def pick_text(manifest: Manifest, langs: str = "") -> list[Track]:
+    """Pistas de subtítulos (texto) que pide el perfil de la serie."""
+    textos = [t for t in manifest.tracks if t.kind == "text"]
+    if not textos:
+        return []
+    pedidos = [x.strip().lower() for x in (langs or "").split(",") if x.strip()]
+    if not pedidos or pedidos == ["any"]:
+        return textos
+    elegidas = [t for t in textos
+                if any(t.lang.lower().startswith(p) for p in pedidos)]
+    return elegidas or textos

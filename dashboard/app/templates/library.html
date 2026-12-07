@@ -9,11 +9,12 @@
 {% if series %}
 <table>
   <thead>
-    <tr><th>Serie</th><th>Plataforma</th><th>Tipo</th><th>Capítulos</th><th>Seguimiento</th><th></th></tr>
+    <tr><th style="width:60px"></th><th>Serie</th><th>Plataforma</th><th>Tipo</th><th>Capítulos</th><th>Seguimiento</th><th></th></tr>
   </thead>
   <tbody>
   {% for s in series %}
     <tr>
+      <td>{% if s.poster %}<img class="thumb" src="{{ s.poster }}" alt="" loading="lazy">{% else %}<div class="thumb-ph">{{ s.title[:2] }}</div>{% endif %}</td>
       <td><a href="/series/{{ s.id }}">{{ s.title }}</a><br><small class="dim">{{ s.year or "" }}</small></td>
       <td><span class="pill">{{ s.platform_name }}</span></td>
       <td>{% if s.platform_kind == 'track' %}<span class="badge tracked">solo aviso</span>{% else %}<span class="badge new">descarga</span>{% endif %}</td>
