@@ -285,8 +285,13 @@ class Downloader:
             return
         actual = db.platform_config(platform)
         actual.update(cambios)
-        db.x("UPDATE platforms SET config=? WHERE key=?",
-             (json.dumps(actual), platform["key"]))
+        crudo = json.dumps(actual)
+        db.x("UPDATE platforms SET config=? WHERE key=?", (crudo, platform["key"]))
+        # Refrescar la copia en memoria para que _drm_config la vea al momento.
+        try:
+            platform["config"] = crudo
+        except TypeError:
+            pass
 
     def _ensure_prime_device(self, platform: dict, cfg: dict) -> dict:
         """Prime necesita un deviceID estable; si no hay, se genera y se guarda.
@@ -513,12 +518,41 @@ class Downloader:
                 self._push(job_id, "La pista no venia cifrada.")
                 decrypted.append(enc)
 
-        # 4) Unir pistas (varios audios y subtitulos si los hay)
+        # 4) Subtítulos del propio manifiesto (TTML/VTT)
+        subs_locales: list[str] = []
+        pedidos_subs = (series.get("subs") or "").strip()
+        if pedidos_subs:
+            textos = dash.pick_text(manifest, pedidos_subs)
+            if textos:
+                self._push(job_id, f"Bajando {len(textos)} subtítulo(s)...")
+                try:
+                    crudos = await asyncio.to_thread(
+                        dash.download, manifest, base_url=mpd_url, out_dir=outdir,
+                        prefix=base + ".sub", tracks=textos,
+                        headers=dict(drm._headers(cfg["headers"], cfg["cookies"])),
+                    )
+                    normalizados = self._norm_subs(crudos)
+                    for path, track in zip(normalizados, textos):
+                        if track.lang:
+                            nuevo_nombre = path.with_name(
+                                f"{base}.sub.{track.lang}{path.suffix}")
+                            try:
+                                path.replace(nuevo_nombre)
+                                path = nuevo_nombre
+                            except OSError:
+                                pass
+                        subs_locales.append(str(path))
+                except dash.DashError as exc:
+                    self._push(job_id, f"Aviso: subtítulos no disponibles ({exc})")
+
+        # 5) Unir pistas (varios audios y subtitulos si los hay)
         db.x("UPDATE jobs SET progress=90 WHERE id=?", (job_id,))
-        if sub_urls or len(descargados) > 2:
-            await self._mux_multitrack(job_id, ep_id, descargados,
-                                       subs_locales + sub_urls,
+        if subs_locales or len(decrypted) > 2:
+            await self._mux_multitrack(job_id, ep_id, decrypted, subs_locales,
                                        outdir, base, final, series)
+            for resto in list(enc_files) + list(decrypted):
+                if resto.exists():
+                    _unlink(resto)
             return
 
         ffmpeg = ffmpeg_bin()
