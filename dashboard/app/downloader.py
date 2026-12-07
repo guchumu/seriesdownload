@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import shutil
+import uuid
 from pathlib import Path
 
 from . import db
@@ -245,6 +246,21 @@ class Downloader:
                 return path
         return None
 
+    def _ensure_prime_device(self, platform: dict, cfg: dict) -> dict:
+        """Prime necesita un deviceID estable; si no hay, se genera y se guarda.
+
+        El reproductor web lo crea en el navegador y lo guarda en localStorage,
+        asi que uno propio y persistente sirve igual.
+        """
+        if (cfg.get("device_id") or "").strip():
+            return cfg
+        cfg["device_id"] = str(uuid.uuid4())
+        actual = db.platform_config(platform)
+        actual["device_id"] = cfg["device_id"]
+        db.x("UPDATE platforms SET config=? WHERE key=?",
+             (json.dumps(actual), platform["key"]))
+        return cfg
+
     def _drm_config(self, platform: dict) -> dict:
         from . import drm
 
@@ -273,6 +289,9 @@ class Downloader:
             "pssh": (cfg.get("pssh") or "").strip(),
             "headers": headers,
             "cookies": cookies,
+            "device_id": (cfg.get("device_id") or "").strip(),
+            "device_type_id": (cfg.get("device_type_id") or "").strip(),
+            "marketplace_id": (cfg.get("marketplace_id") or "").strip(),
         }
 
     async def _run_drm(self, job: dict, series: dict, episode: dict, platform: dict,
@@ -288,6 +307,8 @@ class Downloader:
         if (mpd_url or "").startswith("prime://"):
             from . import prime as prime_mod
 
+            cfg = self._ensure_prime_device(platform, cfg)
+            self._push(job_id, f"deviceID de Prime: {cfg['device_id'][:8]}...")
             gti = mpd_url[len("prime://"):]
             self._push(job_id, "Pidiendo la reproduccion a Prime...")
             try:
