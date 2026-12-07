@@ -100,7 +100,7 @@ def save_report(nombre: str, contenido) -> str:
         ext = ".json"
     elif isinstance(contenido, bytes):
         datos = contenido
-        ext = ".bin"
+        ext = ".png" if contenido[:8] == b"\x89PNG\r\n\x1a\n" else ".bin"
     else:
         datos = str(contenido)
         ext = ".json" if datos.lstrip().startswith(("{", "[")) else ".txt"

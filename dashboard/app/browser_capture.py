@@ -146,24 +146,82 @@ async def _capturar_async(url: str, cookies: str, segundos: float) -> Captura:
 
         pagina.on("response", lambda r: asyncio.ensure_future(guardar(r)))
 
+        def _nueva_pestana(nueva) -> None:
+            nueva.on("response", lambda r: asyncio.ensure_future(guardar(r)))
+
+        contexto.on("page", _nueva_pestana)
+
         try:
             await pagina.goto(url, wait_until="domcontentloaded", timeout=60_000)
         except Exception as exc:  # noqa: BLE001
             cap.notas.append(f"Aviso al cargar: {exc}")
 
-        # Intentar dar al play (Prime, Disney y Max usan botones distintos)
-        for selector in ("button[aria-label*='eproducir']", "button[aria-label*='lay']",
-                         ".play-button", "[data-testid='play-button']",
-                         "button.playIcon", "button"):
+        await asyncio.sleep(2.5)
+
+        # 1) Aceptar avisos de cookies si aparecen
+        for texto in ("Aceptar", "Acepto", "Accept", "Got it", "Entendido",
+                      "Aceptar todo", "Aceptar todas"):
             try:
-                boton = pagina.locator(selector).first
-                if await boton.count():
-                    await boton.click(timeout=3000)
+                b = pagina.get_by_role("button", name=texto, exact=False).first
+                if await b.count():
+                    await b.click(timeout=2000)
+                    await asyncio.sleep(0.6)
                     break
             except Exception:  # noqa: BLE001
                 continue
 
+        # 2) Botón de reproducir: varios idiomas y estilos
+        candidatos = [
+            "[data-testid*='play' i]", "[data-testid*='PlayButton']",
+            "button[aria-label*='eproducir' i]", "button[aria-label*='lay' i]",
+            "button[aria-label*='er' i]", ".play-button", ".playIcon",
+            "button:has-text('Reproducir')", "button:has-text('Ver')",
+            "button:has-text('Play')", "a:has-text('Reproducir')",
+        ]
+        pulsado = False
+        for selector in candidatos:
+            try:
+                b = pagina.locator(selector).first
+                if await b.count():
+                    await b.click(timeout=2500)
+                    pulsado = True
+                    cap.notas.append(f"play por selector {selector}")
+                    break
+            except Exception:  # noqa: BLE001
+                continue
+
+        await asyncio.sleep(3)
+
+        # 3) Si sigue sin haber <video>, intentar arrancar por JS
+        try:
+            info_video = await pagina.evaluate(
+                """() => {
+                    const v = document.querySelector('video');
+                    if (!v) return null;
+                    try { v.muted = true; v.play(); } catch (e) {}
+                    return {src: (v.currentSrc || v.src || '').slice(0, 200),
+                            ready: v.readyState, paused: v.paused};
+                }"""
+            )
+            if info_video:
+                cap.notas.append(f"video: {info_video}")
+                if not pulsado:
+                    cap.notas.append("play por JS")
+        except Exception:  # noqa: BLE001
+            pass
+
         await asyncio.sleep(segundos)
+
+        # 4) Diagnóstico: titulo, URL y captura de pantalla
+        try:
+            cap.notas.append(f"titulo: {await pagina.title()}")
+            cap.notas.append(f"url: {pagina.url[:160]}")
+            png = await pagina.screenshot(full_page=False)
+            from . import applog as _applog
+            nombre = _applog.save_report(f"captura-{urlsplit(url).netloc}", png)
+            cap.notas.append(f"pantalla: {nombre}")
+        except Exception:  # noqa: BLE001
+            pass
         await pagina.close()
         await contexto.close()
         await browser.close()
@@ -261,6 +319,11 @@ def _json_de_captura(url: str, cookies: str, segundos: float = 12.0) -> list[str
                     cuerpos.append(texto[:1_500_000])
 
             pagina.on("response", lambda r: asyncio.ensure_future(guardar(r)))
+
+        def _nueva_pestana(nueva) -> None:
+            nueva.on("response", lambda r: asyncio.ensure_future(guardar(r)))
+
+        contexto.on("page", _nueva_pestana)
             try:
                 await pagina.goto(url, wait_until="domcontentloaded", timeout=60_000)
             except Exception:  # noqa: BLE001
