@@ -418,9 +418,19 @@ def playback(title_id: str, cfg: dict, cookies: str = "",
     pistas: list[str] = []
     licencias: list[str] = []
 
+    CDN_HINTS = ("vod-dash", "aiv-cdn", "aiv-delivery", "pv-cdn", "akamaized",
+                 "cloudfront", "amazonaws", "media-amazon")
+
     def es_pista(url: str) -> bool:
+        # Prime sirve el DASH en URLs sin extensión: .../dm/3$<token>
+        if not url.lower().startswith(("http://", "https://")):
+            return False
         base = url.split("?", 1)[0].lower()
-        return base.endswith((".mp4", ".m4s", ".mpd", ".m3u8"))
+        if base.endswith((".mp4", ".m4s", ".mpd", ".m3u8", ".ts")):
+            return True
+        if "/dm/" in base:
+            return True
+        return any(h in base for h in CDN_HINTS)
 
     def es_licencia(url: str) -> bool:
         low = url.lower()
@@ -429,10 +439,16 @@ def playback(title_id: str, cfg: dict, cookies: str = "",
     _walk_strings(data, es_pista, pistas)
     _walk_strings(data, es_licencia, licencias)
 
-    # Se prefiere MP4 (lo que entiende el descargador) y se descartan subtitulos.
-    mp4 = [u for u in pistas if ".mp4" in u.lower().split("?")[0]
-           and not u.lower().split("?")[0].endswith((".vtt", ".ttml"))]
-    elegidas = mp4 or pistas
+    # Se descartan subtítulos; el manifiesto DASH de Prime es la URL con /dm/.
+    def _limpia(url: str) -> bool:
+        low = url.lower().split("?", 1)[0]
+        return not low.endswith((".vtt", ".ttml", ".srt", ".dfxp"))
+
+    manifiestos = [u for u in pistas if "/dm/" in u.lower().split("?", 1)[0]
+                   or u.lower().split("?", 1)[0].endswith((".mpd", ".m3u8"))]
+    mp4 = [u for u in pistas if u.lower().split("?", 1)[0].endswith((".mp4", ".m4s"))
+           and _limpia(u)]
+    elegidas = manifiestos or mp4 or [u for u in pistas if _limpia(u)]
     if not elegidas:
         from . import applog
 
