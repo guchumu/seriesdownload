@@ -422,8 +422,20 @@ class Downloader:
                 except browser_capture.CaptureError:
                     self._fail(job_id, ep_id, str(exc_playback))
                     return
-                if not capt.manifest:
+                if not capt.manifest and not capt.media:
                     self._fail(job_id, ep_id, str(exc_playback))
+                    return
+                if capt.manifest and not capt.media:
+                    pass
+                elif not capt.manifest and capt.media:
+                    # Prime sirve pistas MP4 sueltas: se descargan tal cual.
+                    if capt.license:
+                        self._save_platform_cfg(platform, {"license_url": capt.license})
+                    self._push(job_id, f"Capturadas {len(capt.media)} pista(s) MP4")
+                    await self._run_drm_tracks(
+                        job, series, episode, platform,
+                        capt.media[:4], outdir, base,
+                        cfg={**cfg, "license_url": capt.license or cfg["license_url"]})
                     return
                 if capt.license:
                     self._save_platform_cfg(platform, {"license_url": capt.license})

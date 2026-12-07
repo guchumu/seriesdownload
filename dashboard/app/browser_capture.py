@@ -240,8 +240,10 @@ async def _capturar_async(url: str, cookies: str, segundos: float) -> Captura:
             cap.license_headers = {k: v for k, v in peticion["headers"].items()
                                    if k.lower() in ("user-agent", "referer", "origin",
                                                    "authorization", "content-type")}
-        if _parece(url_pet, MEDIA_HINTS) and url_pet not in cap.media:
-            cap.media.append(url_pet)
+        if _parece(url_pet, MEDIA_HINTS):
+            base = url_pet.split("?", 1)[0]
+            if all(base != m.split("?", 1)[0] for m in cap.media):
+                cap.media.append(url_pet)
 
     cap.cookies = cookies
     return cap
@@ -269,10 +271,11 @@ def capturar(url: str, cookies: str = "", segundos: float | None = None) -> Capt
     except Exception:  # noqa: BLE001
         pass
 
-    if not cap.manifest and not cap.license:
+    # Hay plataformas (Prime) que sirven pistas MP4 por rangos en vez de un .mpd.
+    if not cap.manifest and not cap.license and not cap.media:
         raise CaptureError(
-            "El navegador no capturó manifiesto ni licencia. Puede que el play no "
-            "se pulsara o que la sesión no esté iniciada."
+            "El navegador no capturó manifiesto, licencia ni pistas. Puede que el "
+            "play no se pulsara o que la sesión no esté iniciada."
         )
     return cap
 
