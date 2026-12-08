@@ -85,19 +85,36 @@ async def capturar(url: str, cookies: list[dict], perfil: str | None,
     peticiones: list[dict] = []
 
     async with async_playwright() as pw:
-        kwargs = {"headless": False}
-        if perfil:
-            contexto = await pw.chromium.launch_persistent_context(
-                perfil, channel="chrome", headless=False, locale="es-ES")
-            cerrar_contexto = True
-        else:
-            navegador = await pw.chromium.launch(
-                channel="chrome", headless=False,
-                args=["--autoplay-policy=no-user-gesture-required"])
-            contexto = await navegador.new_context(locale="es-ES", user_agent=UA)
-            cerrar_contexto = False
-            if cookies:
-                await contexto.add_cookies(cookies)
+        navegador = None
+        contexto = None
+
+        # Chrome real (tiene Widevine). Si no está, Edge también sirve.
+        canales = ["chrome", "msedge", None]
+        ultimo_error = None
+        for canal in canales:
+            try:
+                if perfil:
+                    contexto = await pw.chromium.launch_persistent_context(
+                        perfil, channel=canal, headless=False, locale="es-ES")
+                else:
+                    navegador = await pw.chromium.launch(
+                        channel=canal, headless=False,
+                        args=["--autoplay-policy=no-user-gesture-required"])
+                    contexto = await navegador.new_context(locale="es-ES", user_agent=UA)
+                if canal:
+                    print(f"  navegador: {canal}")
+                break
+            except Exception as exc:  # noqa: BLE001
+                ultimo_error = exc
+                contexto = None
+                navegador = None
+                continue
+        if contexto is None:
+            raise RuntimeError(
+                f"No encuentro Chrome ni Edge instalados ({ultimo_error}). "
+                "Instala Google Chrome o usa --perfil.")
+        if cookies and not perfil:
+            await contexto.add_cookies(cookies)
 
         pagina = await contexto.new_page()
 
@@ -164,11 +181,9 @@ async def capturar(url: str, cookies: list[dict], perfil: str | None,
                 await asyncio.sleep(4)
                 break
 
-        if not perfil:
-            await contexto.close()
+        await contexto.close()
+        if navegador is not None:
             await navegador.close()
-        else:
-            await contexto.close()
 
     return resumir(url, peticiones)
 
