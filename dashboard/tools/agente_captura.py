@@ -40,6 +40,8 @@ import urllib.request
 UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/126.0 Safari/537.36")
 
+VERBOSO = False
+
 MANIFEST_HINTS = (".mpd", ".m3u8", "/dm/", "manifest")
 LICENSE_HINTS = ("license", "widevine", "obtain-license", "drm-proxy")
 MEDIA_HINTS = (".mp4", ".m4s", ".ts")
@@ -135,6 +137,7 @@ async def capturar(url: str, cookies: list[dict], perfil: str | None,
     from playwright.async_api import async_playwright
 
     peticiones: list[dict] = []
+    todas: list[str] = []
 
     async with async_playwright() as pw:
         navegador = None
@@ -181,6 +184,8 @@ async def capturar(url: str, cookies: list[dict], perfil: str | None,
 
         def guardar(req) -> None:
             u = req.url
+            if len(todas) < 400:
+                todas.append(u)
             if any(k in u.lower() for k in MEDIA_HINTS + MANIFEST_HINTS + LICENSE_HINTS):
                 peticiones.append({"url": u, "headers": dict(req.headers or {})})
 
@@ -326,7 +331,17 @@ async def capturar(url: str, cookies: list[dict], perfil: str | None,
             print("  texto:", texto)
         except Exception as exc:  # noqa: BLE001
             print("  (sin diagnóstico:", type(exc).__name__, ")")
-        print(f"  peticiones capturadas: {len(peticiones)}")
+        print(f"  peticiones totales: {len(todas)} | interesantes: {len(peticiones)}")
+        if VERBOSO:
+            from urllib.parse import urlsplit as _split
+
+            hosts: dict[str, int] = {}
+            for u in todas:
+                h = _split(u).netloc
+                hosts[h] = hosts.get(h, 0) + 1
+            print("  hosts:", sorted(hosts.items(), key=lambda kv: -kv[1])[:8])
+            for u in todas[:25]:
+                print("    ", u.split("?")[0][-100:])
         for peticion in peticiones[:6]:
             print("    ", peticion["url"].split("?")[0][-90:])
         estado_final = await pagina.evaluate(
@@ -430,9 +445,13 @@ def main() -> int:
                     help="copia tu perfil de Chrome (sesion + Widevine) y lo usa")
     ap.add_argument("--refrescar-perfil", action="store_true",
                     help="vuelve a copiar el perfil")
+    ap.add_argument("--verboso", action="store_true",
+                    help="muestra todas las peticiones (para depurar)")
     ap.add_argument("--lento", action="store_true",
                     help="espera más (red lenta o player que tarda)")
     args = ap.parse_args()
+    global VERBOSO
+    VERBOSO = bool(args.verboso)
     if args.lento:
         args.segundos = max(args.segundos, 60)
 
