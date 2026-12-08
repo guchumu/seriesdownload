@@ -302,6 +302,18 @@ async def job_cancel(jid: int):
     return back("/queue", msg="Cancelado")
 
 
+@app.post("/episodes/{eid}/reset")
+async def episode_reset(eid: int):
+    """Vuelve a dejar un capítulo como pendiente (borra su trabajo)."""
+    ep = db.one("SELECT * FROM episodes WHERE id=?", (eid,))
+    if not ep:
+        return back("/library", err="Capítulo no encontrado")
+    db.x("DELETE FROM jobs WHERE episode_id=?", (eid,))
+    db.x("UPDATE episodes SET status='new', got=0, file=NULL, size=NULL, updated_at=?"
+         " WHERE id=?", (db.now(), eid))
+    return back(f"/series/{ep['series_id']}", msg="Capítulo listo para volver a descargar")
+
+
 @app.post("/jobs/{jid}/retry")
 async def job_retry(jid: int):
     ok = downloader.retry_job(jid)
