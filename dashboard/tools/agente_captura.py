@@ -312,9 +312,11 @@ async def capturar(url: str, cookies: list[dict], perfil: str | None,
         if not pulsado:
             print("  no encontré el botón de play")
 
-        # Aviso de anuncios
-        for texto in ("Continuar sin anuncios", "Continuar sin publicidad",
-                      "Continue without ads", "Omitir anuncios", "Saltar anuncios"):
+        # Aviso previo al play: hay que darle a "Reproducir" (con anuncios).
+        # "Continuar sin anuncios" es una oferta aparte y no debe pulsarse.
+        for texto in ("Reproducir con anuncios", "Reproducir",
+                      "Play with ads", "Reproducir ahora", "Ver ahora",
+                      "Play"):
             for elemento in (pagina.get_by_role("button", name=texto, exact=False).first,
                              pagina.get_by_role("link", name=texto, exact=False).first,
                              pagina.get_by_text(texto, exact=False).first):
