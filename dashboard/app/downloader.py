@@ -9,6 +9,27 @@ from pathlib import Path
 
 from . import applog, capturas, db
 
+def _certificado(cfg: dict) -> bytes | None:
+    """Certificado de servicio Widevine: de la captura o de una URL."""
+    import base64
+
+    b64 = (cfg.get("service_cert_b64") or "").strip()
+    if b64:
+        try:
+            return base64.b64decode(b64)
+        except Exception:  # noqa: BLE001
+            pass
+    url = (cfg.get("service_cert_url") or "").strip()
+    if url:
+        try:
+            from . import drm as _drm
+
+            return _drm.fetch_service_certificate(url)
+        except Exception:  # noqa: BLE001
+            return None
+    return None
+
+
 YTDLP = os.environ.get("YTDLP_BIN") or shutil.which("yt-dlp") or "yt-dlp"
 
 _TOOLS = Path(__file__).resolve().parent.parent / "tools"
@@ -437,6 +458,8 @@ class Downloader:
                     self._save_platform_cfg(platform, {"license_url": capt["license"]})
                 if capt.get("license_headers"):
                     cfg["headers"] = {**cfg.get("headers", {}), **capt["license_headers"]}
+                if capt.get("service_cert_b64"):
+                    cfg["service_cert_b64"] = capt["service_cert_b64"]
                 if capt.get("service_cert"):
                     cfg["service_cert_url"] = capt["service_cert"]
                     self._save_platform_cfg(platform, {"service_cert_url": capt["service_cert"]})
@@ -549,6 +572,7 @@ class Downloader:
                       else drm.pssh_from_mpd(mpd_text)),
                 headers=cfg["headers"],
                 cookies=cfg["cookies"],
+                service_certificate=_certificado(cfg),
             )
         except (drm.DrmError, dash.DashError) as exc:
             self._fail(job_id, ep_id, str(exc))
@@ -758,6 +782,7 @@ class Downloader:
             try:
                 keys = await asyncio.to_thread(
                     drm.get_keys, license_url=cfg["license_url"], pssh=pssh,
+                    service_certificate=_certificado(cfg),
                     headers=cfg["headers"], cookies=cfg["cookies"],
                     service_certificate=cert or None,
                 )

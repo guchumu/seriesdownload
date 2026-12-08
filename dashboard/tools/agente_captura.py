@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import json
 import os
 import re
@@ -182,6 +183,7 @@ async def capturar(url: str, cookies: list[dict], perfil: str | None,
 
     peticiones: list[dict] = []
     todas: list[str] = []
+    certificados: list[str] = []
 
     if copia_perfil:
         origen = Path(perfil or (Path(os.environ.get("LOCALAPPDATA", "")) /
@@ -253,6 +255,20 @@ async def capturar(url: str, cookies: list[dict], perfil: str | None,
                 peticiones.append({"url": u, "headers": dict(req.headers or {})})
 
         contexto.on("request", guardar)
+
+        async def mirar_respuesta(resp) -> None:
+            try:
+                url = resp.url.lower()
+                ctype = (await resp.all_headers()).get("content-type", "")
+                if not (any(k in url for k in CERT_HINTS) or "octet-stream" in ctype):
+                    return
+                cuerpo = await resp.body()
+                if cuerpo and cuerpo[:2] == b"\x08\x01" and len(cuerpo) < 8192:
+                    certificados.append(base64.b64encode(cuerpo).decode())
+            except Exception:  # noqa: BLE001
+                return
+
+        contexto.on("response", lambda r: asyncio.create_task(mirar_respuesta(r)))
 
         paginas = getattr(contexto, "pages", [])
         pagina = paginas[0] if paginas else await contexto.new_page()
@@ -498,6 +514,7 @@ def resumir(url: str, peticiones: list[dict]) -> dict:
 
     return {"manifest": manifest, "license": license_url, "media": media[:6],
             "service_cert": service_cert,
+            "service_cert_b64": certificados[0] if certificados else "",
             "license_headers": license_headers, "url": url,
             "peticiones": len(peticiones)}
 
