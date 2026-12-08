@@ -472,6 +472,11 @@ def resumir(url: str, peticiones: list[dict]) -> dict:
             if all(u.split("?", 1)[0] != m.split("?", 1)[0] for m in media):
                 media.append(u)
 
+    # Preferir pistas de vídeo/audio de Prime; descartar otras cosas.
+    principales = [u for u in media if "_video_" in u.lower() or "_audio_" in u.lower()]
+    if principales:
+        media = principales
+
     return {"manifest": manifest, "license": license_url, "media": media[:6],
             "license_headers": license_headers, "url": url,
             "peticiones": len(peticiones)}
