@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import re
 import sys
 import time
@@ -75,11 +76,62 @@ def leer_cookies(ruta: str) -> list[dict]:
     return salida
 
 
+def copiar_perfil(origen: Path, destino: Path, refrescar: bool = False) -> Path:
+    """Copia lo mínimo del perfil de Chrome: sesión y módulo Widevine.
+
+    Chrome bloquea el perfil original mientras está abierto, así que se trabaja
+    sobre una copia. Se copian cookies, preferencias, Local State y WidevineCdm.
+    """
+    import shutil
+
+    if destino.exists() and refrescar:
+        shutil.rmtree(destino, ignore_errors=True)
+    if (destino / "Default" / "Cookies").exists():
+        return destino
+
+    destino.mkdir(parents=True, exist_ok=True)
+    for fichero in ("Local State", "First Run"):
+        origen_fichero = origen / fichero
+        if origen_fichero.is_file():
+            try:
+                shutil.copy2(origen_fichero, destino / fichero)
+            except OSError:
+                pass
+    widevine = origen / "WidevineCdm"
+    if widevine.is_dir():
+        shutil.copytree(widevine, destino / "WidevineCdm", dirs_exist_ok=True)
+
+    perfil_origen = origen / "Default"
+    perfil_destino = destino / "Default"
+    perfil_destino.mkdir(parents=True, exist_ok=True)
+    obviar = {"Cache", "Code Cache", "GPUCache", "Service Worker", "DawnCache",
+              "ShaderCache", "GrShaderCache", "CacheStorage", "File System"}
+    minimos = ("Cookies", "Cookies-journal", "Login Data", "Login Data For Account",
+               "Preferences", "Secure Preferences", "Web Data", "Local Storage",
+               "Network", "Session Storage", "Bookmarks")
+    if perfil_origen.is_dir():
+        for nombre in minimos:
+            entrada = perfil_origen / nombre
+            if not entrada.exists():
+                continue
+            destino_entrada = perfil_destino / nombre
+            try:
+                if entrada.is_dir():
+                    shutil.copytree(entrada, destino_entrada, dirs_exist_ok=True,
+                                    ignore=shutil.ignore_patterns(*obviar))
+                else:
+                    shutil.copy2(entrada, destino_entrada)
+            except OSError:
+                continue
+    return destino
+
+
 # --------------------------------------------------------------------------
 # Captura con Chrome real
 # --------------------------------------------------------------------------
 async def capturar(url: str, cookies: list[dict], perfil: str | None,
-                   segundos: int = 25) -> dict:
+                   segundos: int = 25, copia_perfil: bool = False,
+                   refrescar: bool = False) -> dict:
     from playwright.async_api import async_playwright
 
     peticiones: list[dict] = []
@@ -87,6 +139,13 @@ async def capturar(url: str, cookies: list[dict], perfil: str | None,
     async with async_playwright() as pw:
         navegador = None
         contexto = None
+
+        if copia_perfil:
+            origen = Path(perfil or (Path(os.environ.get("LOCALAPPDATA", "")) /
+                                     "Google/Chrome/User Data"))
+            destino = Path(os.environ.get("TEMP", ".")) / "seriedash-perfil"
+            print(f"  copiando perfil {origen} -> {destino}")
+            perfil = str(copiar_perfil(origen, destino, refrescar))
 
         # Chrome real (tiene Widevine). Si no está, Edge también sirve.
         canales = ["chrome", "msedge", None]
@@ -259,7 +318,12 @@ async def capturar(url: str, cookies: list[dict], perfil: str | None,
         if navegador is not None:
             await navegador.close()
 
-    return resumir(url, peticiones)
+    resumen = resumir(url, peticiones)
+    print("  peticiones:", len(peticiones),
+          "| manifiesto:", "sí" if resumen["manifest"] else "no",
+          "| pistas:", len(resumen["media"]),
+          "| licencia:", "sí" if resumen["license"] else "no")
+    return resumen
 
 
 def resumir(url: str, peticiones: list[dict]) -> dict:
@@ -340,6 +404,10 @@ def main() -> int:
     ap.add_argument("--capitulo", help="URL del capítulo a capturar (una vez)")
     ap.add_argument("--auto", action="store_true", help="procesar pendientes en bucle")
     ap.add_argument("--segundos", type=int, default=25)
+    ap.add_argument("--perfil-copia", action="store_true",
+                    help="copia tu perfil de Chrome (sesion + Widevine) y lo usa")
+    ap.add_argument("--refrescar-perfil", action="store_true",
+                    help="vuelve a copiar el perfil")
     ap.add_argument("--lento", action="store_true",
                     help="espera más (red lenta o player que tarda)")
     args = ap.parse_args()
@@ -354,7 +422,8 @@ def main() -> int:
 
     if args.capitulo:
         print("Capturando", args.capitulo)
-        cap = asyncio.run(capturar(args.capitulo, cookies, args.perfil, args.segundos))
+        cap = asyncio.run(capturar(args.capitulo, cookies, args.perfil, args.segundos,
+                                   args.perfil_copia, args.refrescar_perfil))
         print("  manifiesto:", "sí" if cap["manifest"] else "no",
               "| pistas:", len(cap["media"]), "| licencia:", "sí" if cap["license"] else "no")
         if not (cap["manifest"] or cap["media"]):
@@ -381,7 +450,8 @@ def main() -> int:
                 continue
             print(f"[{time.strftime('%H:%M:%S')}] capturando {tarea['url'][:80]}")
             try:
-                cap = asyncio.run(capturar(tarea["url"], cookies, args.perfil, args.segundos))
+                cap = asyncio.run(capturar(tarea["url"], cookies, args.perfil, args.segundos,
+                                           args.perfil_copia, args.refrescar_perfil))
             except Exception as exc:
                 print("  fallo:", exc)
                 try:
