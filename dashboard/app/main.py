@@ -302,6 +302,24 @@ async def job_cancel(jid: int):
     return back("/queue", msg="Cancelado")
 
 
+@app.get("/api/captura")
+async def api_captura_ver(target: str = "", request: Request = None):
+    if request is not None and not _debug_token_ok(request):
+        return JSONResponse({"ok": False, "error": "token requerido"}, status_code=401)
+    datos = capturas.obtener(target)
+    if not datos:
+        return JSONResponse({"ok": False, "error": "sin captura vigente"})
+    cabeceras = sorted((datos.get("license_headers") or {}).keys())
+    return JSONResponse({
+        "ok": True,
+        "manifest": (datos.get("manifest") or "")[:120],
+        "license": (datos.get("license") or "")[:160],
+        "media": len(datos.get("media") or []),
+        "service_cert": (datos.get("service_cert") or "")[:120],
+        "cabeceras_licencia": cabeceras,
+    })
+
+
 @app.get("/api/episode/{eid}/info")
 async def episode_info(eid: int):
     """Pistas del archivo descargado (idiomas, resolución) usando ffmpeg."""

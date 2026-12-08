@@ -433,6 +433,9 @@ class Downloader:
                     self._save_platform_cfg(platform, {"license_url": capt["license"]})
                 if capt.get("license_headers"):
                     cfg["headers"] = {**cfg.get("headers", {}), **capt["license_headers"]}
+                if capt.get("service_cert"):
+                    cfg["service_cert_url"] = capt["service_cert"]
+                    self._save_platform_cfg(platform, {"service_cert_url": capt["service_cert"]})
                 manifiesto = (capt.get("manifest") or "").strip()
                 es_dash = "/dm/" in manifiesto.lower() or manifiesto.lower().split(
                     "?", 1)[0].endswith(".mpd")

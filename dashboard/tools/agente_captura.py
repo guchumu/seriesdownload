@@ -59,6 +59,7 @@ def es_manifiesto(url: str) -> bool:
         return True
     return any(c in low for c in CDN_HINTS)
 LICENSE_HINTS = ("license", "widevine", "obtain-license", "drm-proxy")
+CERT_HINTS = ("certificate", "widevine.bin", "playback-certs", "getwidevinecertificate")
 MEDIA_HINTS = (".mp4", ".m4s", ".ts")
 
 
@@ -461,21 +462,26 @@ async def capturar(url: str, cookies: list[dict], perfil: str | None,
     print("  peticiones:", len(todas),
           "| manifiesto:", "sí" if resumen["manifest"] else "no",
           "| pistas:", len(resumen["media"]),
-          "| licencia:", "sí" if resumen["license"] else "no")
+          "| licencia:", "sí" if resumen["license"] else "no",
+          "| cert:", "sí" if resumen.get("service_cert") else "no")
     return resumen
 
 
 def resumir(url: str, peticiones: list[dict]) -> dict:
     manifest = ""
     license_url = ""
+    service_cert = ""
     media: list[str] = []
     license_headers: dict = {}
+    service_cert: str = ""
 
     for p in peticiones:
         u = p["url"]
         low = u.lower().split("?", 1)[0]
         if not manifest and es_manifiesto(u):
             manifest = u
+        if not service_cert and any(k in u.lower() for k in CERT_HINTS):
+            service_cert = u
         if not license_url and any(k in u.lower() for k in LICENSE_HINTS):
             license_url = u
             license_headers = {k: v for k, v in p["headers"].items()
@@ -491,6 +497,7 @@ def resumir(url: str, peticiones: list[dict]) -> dict:
         media = principales
 
     return {"manifest": manifest, "license": license_url, "media": media[:6],
+            "service_cert": service_cert,
             "license_headers": license_headers, "url": url,
             "peticiones": len(peticiones)}
 
