@@ -782,9 +782,8 @@ class Downloader:
             try:
                 keys = await asyncio.to_thread(
                     drm.get_keys, license_url=cfg["license_url"], pssh=pssh,
-                    service_certificate=_certificado(cfg),
                     headers=cfg["headers"], cookies=cfg["cookies"],
-                    service_certificate=cert or None,
+                    service_certificate=cert or _certificado(cfg),
                 )
             except drm.DrmError as exc:
                 self._fail(job_id, ep_id, str(exc))
