@@ -424,6 +424,10 @@ class Downloader:
 
             gti = mpd_url[len("prime://"):]
 
+            # El deviceID se necesita también para la licencia capturada.
+            cfg = self._ensure_prime_device(platform, cfg)
+            self._push(job_id, f"deviceID de Prime: {cfg['device_id'][:8]}...")
+
             # 1) ¿Hay captura del agente local?
             capt = capturas.obtener(gti)
             if capt:
