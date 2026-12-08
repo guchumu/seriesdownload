@@ -465,6 +465,15 @@ async def capturar(url: str, cookies: list[dict], perfil: str | None,
             for u in todas[:25]:
                 print("    ", u.split("?")[0][-100:])
 
+        if not certificados:
+            try:
+                hallado = await buscar_certificado_js(contexto, pagina, todas)
+                if hallado:
+                    certificados.append(hallado)
+                    print("  certificado encontrado en el JS del player")
+            except Exception as exc:  # noqa: BLE001
+                print("  sin certificado en JS:", type(exc).__name__)
+
         await contexto.close()
         if navegador is not None:
             await navegador.close()
@@ -481,6 +490,43 @@ async def capturar(url: str, cookies: list[dict], perfil: str | None,
           "| licencia:", "sí" if resumen["license"] else "no",
           "| cert:", "sí" if resumen.get("service_cert") else "no")
     return resumen
+
+
+async def buscar_certificado_js(contexto, pagina, urls: list[str]) -> str:
+    """Busca el certificado de servicio (blob base64 que empieza por CAEB) en el JS."""
+    import base64 as b64
+    import re as _re
+
+    candidatas = [u for u in urls if ".js" in u.split("?")[0].lower()]
+    try:
+        scripts = await pagina.evaluate(
+            "() => [...document.scripts].map(s => s.src).filter(Boolean)")
+        candidatas += [u for u in scripts if u not in candidatas]
+    except Exception:  # noqa: BLE001
+        pass
+
+    vistos: set[str] = set()
+    for url in candidatas[:40]:
+        if url in vistos:
+            continue
+        vistos.add(url)
+        try:
+            resp = await contexto.request.get(url, timeout=30000)
+            if not resp.ok:
+                continue
+            texto = await resp.text()
+        except Exception:  # noqa: BLE001
+            continue
+        for trozo in _re.findall(r"[A-Za-z0-9+/]{400,}={0,2}", texto):
+            if not trozo.startswith("CAEB"):
+                continue
+            try:
+                crudo = b64.b64decode(trozo + "=" * (-len(trozo) % 4))
+            except Exception:  # noqa: BLE001
+                continue
+            if crudo[:2] == b"\x08\x01" and len(crudo) < 8192:
+                return b64.b64encode(crudo).decode()
+    return ""
 
 
 def resumir(url: str, peticiones: list[dict], cert_b64: str = "") -> dict:
