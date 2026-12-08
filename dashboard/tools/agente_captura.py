@@ -233,17 +233,39 @@ async def capturar(url: str, cookies: list[dict], perfil: str | None,
         if not pulsado:
             print("  no encontré el botón de play; intenta darle tú en la ventana")
 
-        # Aviso de anuncios de Prime ("Continuar sin anuncios")
+        # Aviso de anuncios de Prime ("Continuar sin anuncios"): puede ser
+        # botón, enlace o simple texto clicable.
         for texto in ("Continuar sin anuncios", "Continuar sin publicidad",
-                      "Continue without ads", "Omitir anuncios", "Saltar"):
-            try:
-                b = pagina.get_by_role("button", name=texto, exact=False).first
-                if await b.count():
-                    await b.click(timeout=2500)
-                    print(f"  pulsado: {texto}")
-                    break
-            except Exception:  # noqa: BLE001
+                      "Continue without ads", "Omitir anuncios", "Saltar anuncios",
+                      "Saltar"):
+            variantes = (
+                pagina.get_by_role("button", name=texto, exact=False).first,
+                pagina.get_by_role("link", name=texto, exact=False).first,
+                pagina.get_by_text(texto, exact=False).first,
+            )
+            for elemento in variantes:
+                try:
+                    if await elemento.count():
+                        await elemento.click(timeout=3000)
+                        print(f"  pulsado: {texto}")
+                        await asyncio.sleep(2)
+                        break
+                except Exception:  # noqa: BLE001
+                    continue
+            else:
                 continue
+            break
+
+        # Tras el aviso, esperar a que el reproductor cargue de verdad
+        try:
+            for _ in range(10):
+                await asyncio.sleep(2)
+                if "/watch" in pagina.url or await pagina.evaluate(
+                        "() => !!document.querySelector('video')"):
+                    break
+            print("  url tras aviso:", pagina.url[:90])
+        except Exception:  # noqa: BLE001
+            pass
 
         # Si el reproductor se abrió pero está en pausa, arrancarlo de todas las formas
         for intento in range(3):
