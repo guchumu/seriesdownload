@@ -44,7 +44,20 @@ UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
 
 VERBOSO = False
 
-MANIFEST_HINTS = (".mpd", ".m3u8", "/dm/", "manifest")
+MANIFEST_HINTS = (".mpd", ".m3u8", "/dm/", "manifest.mpd")
+CDN_HINTS = ("vod-dash", "aiv-delivery", "aiv-cdn", "pv-cdn", "dssott", "akamaized")
+
+
+def es_manifiesto(url: str) -> bool:
+    """Sólo cuenta como manifiesto lo que de verdad lo es (no _buildManifest.js)."""
+    low = url.lower().split("?", 1)[0]
+    if low.endswith((".js", ".css", ".png", ".jpg", ".webp", ".woff2", ".json")):
+        return False
+    if low.endswith((".mpd", ".m3u8")):
+        return True
+    if "/dm/" in low:
+        return True
+    return any(c in low for c in CDN_HINTS)
 LICENSE_HINTS = ("license", "widevine", "obtain-license", "drm-proxy")
 MEDIA_HINTS = (".mp4", ".m4s", ".ts")
 
@@ -227,7 +240,9 @@ async def capturar(url: str, cookies: list[dict], perfil: str | None,
             u = req.url
             if len(todas) < 400:
                 todas.append(u)
-            if any(k in u.lower() for k in MEDIA_HINTS + MANIFEST_HINTS + LICENSE_HINTS):
+            low = u.lower()
+            if (es_manifiesto(u) or any(low.split("?")[0].endswith(e) for e in MEDIA_HINTS)
+                    or any(k in low for k in LICENSE_HINTS)):
                 peticiones.append({"url": u, "headers": dict(req.headers or {})})
 
         contexto.on("request", guardar)
@@ -266,9 +281,10 @@ async def capturar(url: str, cookies: list[dict], perfil: str | None,
 
         # Pulsar reproducir
         pulsado = False
-        for sel in ("[data-testid='dp-atf-play-button']", "a[href*='autoplay=1']",
-                    "button:has-text('Reproducir')", "button:has-text('Play')",
-                    "[data-testid*='play' i]", ".playIcon", ".play-button"):
+        for sel in ("[data-testid='dp-atf-play-button']", "[data-testid*='play' i]",
+                    "a[href*='autoplay=1']",
+                    "button:has-text('Reproducir')", "a:has-text('Reproducir')",
+                    "button:has-text('Play')", ".fbl-play-btn", ".playIcon", ".play-button"):
             try:
                 el = pagina.locator(sel).first
                 if await el.count():
@@ -278,6 +294,15 @@ async def capturar(url: str, cookies: list[dict], perfil: str | None,
                     break
             except Exception:  # noqa: BLE001
                 continue
+        if not pulsado:
+            try:
+                enlace = pagina.get_by_text("Reproducir", exact=False).first
+                if await enlace.count():
+                    await enlace.click(timeout=5000)
+                    print("  play pulsado por texto 'Reproducir'")
+                    pulsado = True
+            except Exception:  # noqa: BLE001
+                pass
         if not pulsado:
             print("  no encontré el botón de play")
 
@@ -402,7 +427,7 @@ def resumir(url: str, peticiones: list[dict]) -> dict:
     for p in peticiones:
         u = p["url"]
         low = u.lower().split("?", 1)[0]
-        if not manifest and any(k in u.lower() for k in MANIFEST_HINTS):
+        if not manifest and es_manifiesto(u):
             manifest = u
         if not license_url and any(k in u.lower() for k in LICENSE_HINTS):
             license_url = u
