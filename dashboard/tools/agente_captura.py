@@ -95,7 +95,9 @@ async def capturar(url: str, cookies: list[dict], perfil: str | None,
             try:
                 if perfil:
                     contexto = await pw.chromium.launch_persistent_context(
-                        perfil, channel=canal, headless=False, locale="es-ES")
+                        perfil, channel=canal, headless=False, locale="es-ES",
+                        args=["--autoplay-policy=no-user-gesture-required",
+                              "--disable-blink-features=AutomationControlled"])
                 else:
                     navegador = await pw.chromium.launch(
                         channel=canal, headless=False,
@@ -171,6 +173,44 @@ async def capturar(url: str, cookies: list[dict], perfil: str | None,
                 continue
         if not pulsado:
             print("  no encontré el botón de play; intenta darle tú en la ventana")
+
+        # Si el reproductor se abrió pero está en pausa, arrancarlo de todas las formas
+        for intento in range(3):
+            await asyncio.sleep(4)
+            try:
+                estado = await pagina.evaluate(
+                    """() => { const v = document.querySelector('video');
+                         return v ? {ready: v.readyState, paused: v.paused,
+                                     src: (v.currentSrc||'').slice(0,60)} : null; }""")
+            except Exception:  # noqa: BLE001
+                estado = None
+            if not estado:
+                continue
+            print(f"  intento {intento + 1}: video ready={estado['ready']} paused={estado['paused']}")
+            if estado["ready"] > 0 and not estado["paused"]:
+                break
+            try:
+                caja = await pagina.evaluate(
+                    """() => { const v = document.querySelector('video');
+                         if (!v) return null; const r = v.getBoundingClientRect();
+                         return {x: r.x + r.width/2, y: r.y + r.height/2}; }""")
+                if caja:
+                    await pagina.mouse.click(caja["x"], caja["y"])
+            except Exception:  # noqa: BLE001
+                pass
+            for tecla in ("k", " ", "Enter"):
+                try:
+                    await pagina.keyboard.press(tecla)
+                    break
+                except Exception:  # noqa: BLE001
+                    continue
+            try:
+                await pagina.evaluate(
+                    """() => { const v = document.querySelector('video');
+                         if (!v) return; v.muted = true; const p = v.play();
+                         if (p && p.catch) p.catch(() => {}); }""")
+            except Exception:  # noqa: BLE001
+                pass
 
         # Esperar a que salgan pistas o licencia
         for _ in range(max(6, segundos)):
