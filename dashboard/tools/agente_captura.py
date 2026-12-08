@@ -496,7 +496,7 @@ def main() -> int:
     if args.capitulo:
         print("Capturando", args.capitulo)
         cap = asyncio.run(capturar(args.capitulo, cookies, args.perfil, args.segundos,
-                                   args.perfil_copia, args.refrescar_perfil))
+                                   args.perfil_copia, args.refrescar_perfil, args.cdp))
         print("  manifiesto:", "sí" if cap["manifest"] else "no",
               "| pistas:", len(cap["media"]), "| licencia:", "sí" if cap["license"] else "no")
         if not (cap["manifest"] or cap["media"]):
@@ -524,7 +524,7 @@ def main() -> int:
             print(f"[{time.strftime('%H:%M:%S')}] capturando {tarea['url'][:80]}")
             try:
                 cap = asyncio.run(capturar(tarea["url"], cookies, args.perfil, args.segundos,
-                                           args.perfil_copia, args.refrescar_perfil))
+                                           args.perfil_copia, args.refrescar_perfil, args.cdp))
             except Exception as exc:
                 print("  fallo:", exc)
                 try:
