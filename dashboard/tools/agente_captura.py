@@ -33,7 +33,8 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-import httpx
+import urllib.error
+import urllib.request
 
 UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/126.0 Safari/537.36")
@@ -198,23 +199,42 @@ def resumir(url: str, peticiones: list[dict]) -> dict:
 
 
 # --------------------------------------------------------------------------
-# Panel
+# Panel (sin dependencias: urllib)
 # --------------------------------------------------------------------------
-def api(base: str, token: str) -> httpx.Client:
-    cabeceras = {"x-debug-token": token} if token else {}
-    return httpx.Client(base_url=base.rstrip("/"), headers=cabeceras, timeout=30)
+class Cliente:
+    def __init__(self, base: str, token: str = ""):
+        self.base = base.rstrip("/")
+        self.token = token
+
+    def _cabeceras(self) -> dict:
+        cab = {"Content-Type": "application/json"}
+        if self.token:
+            cab["x-debug-token"] = self.token
+        return cab
+
+    def get(self, ruta: str) -> dict:
+        peticion = urllib.request.Request(self.base + ruta, headers=self._cabeceras())
+        with urllib.request.urlopen(peticion, timeout=30) as respuesta:
+            return json.loads(respuesta.read().decode("utf-8"))
+
+    def post(self, ruta: str, datos: dict) -> dict:
+        cuerpo = json.dumps(datos).encode("utf-8")
+        peticion = urllib.request.Request(self.base + ruta, data=cuerpo,
+                                          headers=self._cabeceras(), method="POST")
+        with urllib.request.urlopen(peticion, timeout=60) as respuesta:
+            return json.loads(respuesta.read().decode("utf-8"))
 
 
-def pendientes(cliente: httpx.Client) -> list[dict]:
-    r = cliente.get("/api/capturas/pendientes")
-    r.raise_for_status()
-    return r.json().get("tareas") or []
+def api(base: str, token: str) -> Cliente:
+    return Cliente(base, token)
 
 
-def enviar(cliente: httpx.Client, target: str, payload: dict) -> dict:
-    r = cliente.post("/api/captura", json={"target": target, "payload": payload})
-    r.raise_for_status()
-    return r.json()
+def pendientes(cliente: Cliente) -> list[dict]:
+    return cliente.get("/api/capturas/pendientes").get("tareas") or []
+
+
+def enviar(cliente: Cliente, target: str, payload: dict) -> dict:
+    return cliente.post("/api/captura", {"target": target, "payload": payload})
 
 
 def objetivo(url: str) -> str:
@@ -271,8 +291,11 @@ def main() -> int:
                 cap = asyncio.run(capturar(tarea["url"], cookies, args.perfil, args.segundos))
             except Exception as exc:
                 print("  fallo:", exc)
-                cliente.post("/api/captura/fallo",
-                             json={"id": tarea["id"], "error": str(exc)[:300]})
+                try:
+                    cliente.post("/api/captura/fallo",
+                                 {"id": tarea["id"], "error": str(exc)[:300]})
+                except Exception:
+                    pass
                 vistos.add(tarea["id"])
                 continue
             if not (cap["manifest"] or cap["media"]):
