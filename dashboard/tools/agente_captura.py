@@ -474,7 +474,7 @@ async def capturar(url: str, cookies: list[dict], perfil: str | None,
             except Exception:  # noqa: BLE001
                 pass
 
-    resumen = resumir(url, peticiones)
+    resumen = resumir(url, peticiones, certificados[0] if certificados else "")
     print("  peticiones:", len(todas),
           "| manifiesto:", "sí" if resumen["manifest"] else "no",
           "| pistas:", len(resumen["media"]),
@@ -483,7 +483,7 @@ async def capturar(url: str, cookies: list[dict], perfil: str | None,
     return resumen
 
 
-def resumir(url: str, peticiones: list[dict]) -> dict:
+def resumir(url: str, peticiones: list[dict], cert_b64: str = "") -> dict:
     manifest = ""
     license_url = ""
     service_cert = ""
@@ -514,7 +514,7 @@ def resumir(url: str, peticiones: list[dict]) -> dict:
 
     return {"manifest": manifest, "license": license_url, "media": media[:6],
             "service_cert": service_cert,
-            "service_cert_b64": certificados[0] if certificados else "",
+            "service_cert_b64": cert_b64,
             "license_headers": license_headers, "url": url,
             "peticiones": len(peticiones)}
 
