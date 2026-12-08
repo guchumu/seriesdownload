@@ -174,6 +174,18 @@ async def capturar(url: str, cookies: list[dict], perfil: str | None,
         if not pulsado:
             print("  no encontré el botón de play; intenta darle tú en la ventana")
 
+        # Aviso de anuncios de Prime ("Continuar sin anuncios")
+        for texto in ("Continuar sin anuncios", "Continuar sin publicidad",
+                      "Continue without ads", "Omitir anuncios", "Saltar"):
+            try:
+                b = pagina.get_by_role("button", name=texto, exact=False).first
+                if await b.count():
+                    await b.click(timeout=2500)
+                    print(f"  pulsado: {texto}")
+                    break
+            except Exception:  # noqa: BLE001
+                continue
+
         # Si el reproductor se abrió pero está en pausa, arrancarlo de todas las formas
         for intento in range(3):
             await asyncio.sleep(4)
@@ -234,6 +246,14 @@ async def capturar(url: str, cookies: list[dict], perfil: str | None,
         except Exception as exc:  # noqa: BLE001
             print("  (sin diagnóstico:", type(exc).__name__, ")")
         print(f"  peticiones capturadas: {len(peticiones)}")
+        for peticion in peticiones[:6]:
+            print("    ", peticion["url"].split("?")[0][-90:])
+        estado_final = await pagina.evaluate(
+            """() => { const v = document.querySelector('video');
+                 return v ? {ready: v.readyState, paused: v.paused,
+                             red: v.networkState, err: v.error && v.error.code} : null; }""") \
+            if True else None
+        print("  estado final:", estado_final)
 
         await contexto.close()
         if navegador is not None:
