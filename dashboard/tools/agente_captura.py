@@ -203,6 +203,12 @@ async def capturar(url: str, cookies: list[dict], perfil: str | None,
             contexto = (navegador.contexts[0] if navegador.contexts
                         else await navegador.new_context())
             print("  conectado a Chrome por CDP (sin flags de automatización)")
+            if cookies:
+                try:
+                    await contexto.add_cookies(cookies)
+                    print(f"  cookies inyectadas: {len(cookies)}")
+                except Exception as exc:  # noqa: BLE001
+                    print("  no pude inyectar cookies:", type(exc).__name__)
         else:
             canales = ["chrome", "msedge", None]
             ultimo_error = None
@@ -386,11 +392,12 @@ async def capturar(url: str, cookies: list[dict], perfil: str | None,
         print("  duración detectada:", duracion, "s")
 
         if duracion and duracion <= 300:
-            # Sigue el anuncio: se descarta lo capturado y se espera al contenido
+            # Sigue el anuncio: se descarta lo capturado y se espera al capítulo
             print("  parece un anuncio; descarto lo capturado y espero al capítulo")
+            ids_anuncio = {m for u in todas for m in re.findall(r"_video_(\d+)", u)}
             peticiones.clear()
             todas.clear()
-            for _ in range(60):
+            for intento in range(100):
                 await asyncio.sleep(3)
                 try:
                     duracion = await pagina.evaluate(
@@ -398,11 +405,15 @@ async def capturar(url: str, cookies: list[dict], perfil: str | None,
                              return v && isFinite(v.duration) ? Math.round(v.duration) : null; }""")
                 except Exception:  # noqa: BLE001
                     duracion = None
-                if duracion and duracion > 300:
-                    print("  empieza el capítulo:", duracion, "s")
+                ids_ahora = {m for u in todas for m in re.findall(r"_video_(\d+)", u)}
+                nuevos = ids_ahora - ids_anuncio
+                if intento % 5 == 0:
+                    print(f"    esperando capítulo: dur={duracion} ids={sorted(ids_ahora)}")
+                if (duracion and duracion > 300) or (nuevos and not peticiones):
+                    print("  empieza el capítulo:", duracion, "s | ids nuevos:", sorted(nuevos))
                     break
             # Un momento para que pida manifiesto y licencia del capítulo
-            await asyncio.sleep(8)
+            await asyncio.sleep(10)
 
         # Esperar pistas o licencia del contenido real
         for _ in range(max(6, segundos)):
