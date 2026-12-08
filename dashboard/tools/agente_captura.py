@@ -177,9 +177,23 @@ async def capturar(url: str, cookies: list[dict], perfil: str | None,
             await asyncio.sleep(2)
             if any(any(k in p["url"].lower() for k in MEDIA_HINTS + MANIFEST_HINTS + LICENSE_HINTS)
                    for p in peticiones):
-                # ya hay algo; esperar un poco más para pillar la licencia
                 await asyncio.sleep(4)
                 break
+
+        # Diagnóstico por consola: qué se ve y qué se ha capturado
+        try:
+            print("  url:", pagina.url[:110])
+            print("  titulo:", (await pagina.title())[:90])
+            estado = await pagina.evaluate(
+                """() => { const v = document.querySelector('video');
+                     return v ? {ready: v.readyState, paused: v.paused,
+                                 src: (v.currentSrc||'').slice(0,60)} : null; }""")
+            print("  video:", estado)
+            texto = (await pagina.evaluate("document.body.innerText"))[:120].replace("\n", " | ")
+            print("  texto:", texto)
+        except Exception as exc:  # noqa: BLE001
+            print("  (sin diagnóstico:", type(exc).__name__, ")")
+        print(f"  peticiones capturadas: {len(peticiones)}")
 
         await contexto.close()
         if navegador is not None:
@@ -266,7 +280,11 @@ def main() -> int:
     ap.add_argument("--capitulo", help="URL del capítulo a capturar (una vez)")
     ap.add_argument("--auto", action="store_true", help="procesar pendientes en bucle")
     ap.add_argument("--segundos", type=int, default=25)
+    ap.add_argument("--lento", action="store_true",
+                    help="espera más (red lenta o player que tarda)")
     args = ap.parse_args()
+    if args.lento:
+        args.segundos = max(args.segundos, 60)
 
     cookies = leer_cookies(args.cookies) if args.cookies else []
     if not cookies and not args.perfil:
