@@ -357,3 +357,25 @@ def parse_cookie_text(text: str) -> str:
         if len(parts) >= 7:
             pairs.append(f"{parts[5]}={parts[6]}")
     return "; ".join(pairs)
+
+
+def url_licencia(url: str, device_id: str) -> str:
+    """Cambia el deviceID de la URL de licencia por el de nuestro CDM."""
+    if not url or not device_id:
+        return url
+    from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+    partes = urlsplit(url)
+    query = parse_qsl(partes.query, keep_blank_values=True)
+    cambiado = False
+    nuevo = []
+    for clave, valor in query:
+        if clave.lower() == "deviceid":
+            nuevo.append((clave, device_id))
+            cambiado = True
+        else:
+            nuevo.append((clave, valor))
+    if not cambiado:
+        nuevo.append(("deviceID", device_id))
+    return urlunsplit((partes.scheme, partes.netloc, partes.path,
+                       urlencode(nuevo), partes.fragment))
