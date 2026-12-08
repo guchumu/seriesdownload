@@ -302,6 +302,31 @@ async def job_cancel(jid: int):
     return back("/queue", msg="Cancelado")
 
 
+@app.get("/api/episode/{eid}/info")
+async def episode_info(eid: int):
+    """Pistas del archivo descargado (idiomas, resolución) usando ffmpeg."""
+    import subprocess
+
+    from .downloader import ffmpeg_bin
+
+    ep = db.one("SELECT file, title, status FROM episodes WHERE id=?", (eid,))
+    if not ep or not ep.get("file"):
+        return JSONResponse({"ok": False, "error": "sin archivo"})
+    ruta = db.DATA / ep["file"]
+    if not ruta.is_file():
+        return JSONResponse({"ok": False, "error": "archivo no encontrado"})
+    try:
+        salida = subprocess.run([ffmpeg_bin(), "-hide_banner", "-i", str(ruta)],
+                                capture_output=True, text=True, timeout=60).stderr
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": str(exc)[:200]})
+    pistas = [ln.strip() for ln in salida.splitlines() if "Stream #" in ln]
+    duracion = next((ln.strip() for ln in salida.splitlines() if "Duration:" in ln), "")
+    return JSONResponse({"ok": True, "archivo": ep["file"],
+                         "tamano": ruta.stat().st_size,
+                         "duracion": duracion, "pistas": pistas})
+
+
 @app.post("/episodes/{eid}/reset")
 async def episode_reset(eid: int):
     """Vuelve a dejar un capítulo como pendiente (borra su trabajo)."""

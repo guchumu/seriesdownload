@@ -433,14 +433,22 @@ class Downloader:
                     self._save_platform_cfg(platform, {"license_url": capt["license"]})
                 if capt.get("license_headers"):
                     cfg["headers"] = {**cfg.get("headers", {}), **capt["license_headers"]}
+                manifiesto = (capt.get("manifest") or "").strip()
+                es_dash = "/dm/" in manifiesto.lower() or manifiesto.lower().split(
+                    "?", 1)[0].endswith(".mpd")
+                if manifiesto and es_dash:
+                    # El MPD trae todas las pistas de audio: permite elegir idioma.
+                    await self._run_drm(job, series, episode, platform,
+                                        manifiesto, outdir, base)
+                    return
                 if capt.get("media"):
                     await self._run_drm_tracks(
                         job, series, episode, platform, capt["media"][:4],
                         outdir, base, cfg=cfg)
                     return
-                if capt.get("manifest"):
+                if manifiesto:
                     await self._run_drm(job, series, episode, platform,
-                                        capt["manifest"], outdir, base)
+                                        manifiesto, outdir, base)
                     return
 
             cfg = self._ensure_prime_device(platform, cfg)
