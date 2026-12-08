@@ -370,7 +370,41 @@ async def capturar(url: str, cookies: list[dict], perfil: str | None,
         except Exception:  # noqa: BLE001
             pass
 
-        # Esperar pistas o licencia
+        # Distinguir anuncio de capítulo por la duración del vídeo.
+        # Un anuncio dura < 5 min; el capítulo, mucho más.
+        duracion = None
+        for _ in range(30):
+            try:
+                duracion = await pagina.evaluate(
+                    """() => { const v = document.querySelector('video');
+                         return v && isFinite(v.duration) ? Math.round(v.duration) : null; }""")
+            except Exception:  # noqa: BLE001
+                duracion = None
+            if duracion and duracion > 300:
+                break
+            await asyncio.sleep(2)
+        print("  duración detectada:", duracion, "s")
+
+        if duracion and duracion <= 300:
+            # Sigue el anuncio: se descarta lo capturado y se espera al contenido
+            print("  parece un anuncio; descarto lo capturado y espero al capítulo")
+            peticiones.clear()
+            todas.clear()
+            for _ in range(60):
+                await asyncio.sleep(3)
+                try:
+                    duracion = await pagina.evaluate(
+                        """() => { const v = document.querySelector('video');
+                             return v && isFinite(v.duration) ? Math.round(v.duration) : null; }""")
+                except Exception:  # noqa: BLE001
+                    duracion = None
+                if duracion and duracion > 300:
+                    print("  empieza el capítulo:", duracion, "s")
+                    break
+            # Un momento para que pida manifiesto y licencia del capítulo
+            await asyncio.sleep(8)
+
+        # Esperar pistas o licencia del contenido real
         for _ in range(max(6, segundos)):
             await asyncio.sleep(2)
             if peticiones:
