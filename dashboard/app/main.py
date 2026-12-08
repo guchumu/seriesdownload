@@ -302,6 +302,79 @@ async def job_cancel(jid: int):
     return back("/queue", msg="Cancelado")
 
 
+@app.post("/api/licencia/probar")
+async def api_licencia_probar(request: Request):
+    """Prueba variantes del intercambio de licencia con una captura guardada.
+
+    Sirve para depurar respuestas 400/403 sin tocar el flujo normal.
+    Cuerpo: {"target": "amzn1.dv.gti...", "platform": "primedrm"}
+    """
+    if not _debug_token_ok(request):
+        return JSONResponse({"ok": False, "error": "token requerido"}, status_code=401)
+    try:
+        datos = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": "JSON invalido"}, status_code=400)
+
+    target = str(datos.get("target") or "").strip()
+    clave = str(datos.get("platform") or "primedrm")
+    capt = capturas.obtener(target)
+    if not capt:
+        return JSONResponse({"ok": False, "error": "sin captura vigente"})
+    fila = db.one("SELECT * FROM platforms WHERE key=?", (clave,))
+    cfg = db.platform_config(fila) if fila else {}
+    from .downloader import downloader as dl
+
+    cfg = dl._ensure_prime_device(fila, cfg)
+    licencia = capt.get("license") or ""
+    medios = capt.get("media") or []
+    if not licencia or not medios:
+        return JSONResponse({"ok": False, "error": "captura sin licencia o pistas"})
+
+    import httpx
+
+    from . import drm
+
+    # PSSH: se baja el principio del primer vídeo y se extrae
+    pssh = None
+    try:
+        with httpx.Client(timeout=60, follow_redirects=True) as cliente:
+            r = cliente.get(medios[0], headers={"Range": "bytes=0-262143"})
+            pssh = drm.pssh_from_mp4(r.content)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": f"sin pssh: {exc}"})
+    if not pssh:
+        return JSONResponse({"ok": False, "error": "el video no trae pssh Widevine"})
+
+    cookies = cfg.get("cookies") or ""
+    cab_lic = capt.get("license_headers") or {}
+    base_cab = {"Content-Type": "application/octet-stream"}
+    if cab_lic.get("user-agent"):
+        base_cab["User-Agent"] = cab_lic["user-agent"]
+    if cab_lic.get("referer"):
+        base_cab["Referer"] = cab_lic["referer"]
+
+    variantes = []
+    for nombre, url in (("deviceID capturado", licencia),
+                        ("deviceID propio", drm.url_licencia(licencia, cfg.get("device_id", "")))):
+        for con_cookies in (True, False):
+            variantes.append((f"{nombre} / cookies={'si' if con_cookies else 'no'}",
+                              url, base_cab, cookies if con_cookies else ""))
+
+    resultados = []
+    for nombre, url, cab, ck in variantes:
+        try:
+            claves = await asyncio.to_thread(
+                drm.get_keys, license_url=url, pssh=pssh, headers=dict(cab),
+                cookies=ck)
+            resultados.append({"variante": nombre, "ok": True, "claves": len(claves.keys)})
+            break
+        except Exception as exc:  # noqa: BLE001
+            resultados.append({"variante": nombre, "ok": False,
+                               "detalle": str(exc)[:220]})
+    return JSONResponse({"ok": True, "pssh": str(pssh)[:40], "resultados": resultados})
+
+
 @app.get("/api/captura")
 async def api_captura_ver(target: str = "", request: Request = None):
     if request is not None and not _debug_token_ok(request):
