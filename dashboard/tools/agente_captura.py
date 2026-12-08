@@ -29,7 +29,9 @@ import asyncio
 import json
 import os
 import re
+import subprocess
 import sys
+import time
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -76,6 +78,34 @@ def leer_cookies(ruta: str) -> list[dict]:
             salida.append({"name": partes[5], "value": partes[6].strip(),
                            "domain": dom, "path": "/"})
     return salida
+
+
+def buscar_chrome() -> str | None:
+    """Ruta del ejecutable de Chrome o Edge instalado."""
+    candidatos = [
+        Path(os.environ.get("PROGRAMFILES", "")) / "Google/Chrome/Application/chrome.exe",
+        Path(os.environ.get("PROGRAMFILES(X86)", "")) / "Google/Chrome/Application/chrome.exe",
+        Path(os.environ.get("LOCALAPPDATA", "")) / "Google/Chrome/Application/chrome.exe",
+        Path(os.environ.get("PROGRAMFILES(X86)", "")) / "Microsoft/Edge/Application/msedge.exe",
+        Path(os.environ.get("PROGRAMFILES", "")) / "Microsoft/Edge/Application/msedge.exe",
+    ]
+    for ruta in candidatos:
+        if ruta.is_file():
+            return str(ruta)
+    return None
+
+
+def lanzar_chrome(perfil: str | None, puerto: int = 9222) -> subprocess.Popen | None:
+    """Arranca Chrome SIN los flags de Playwright y devuelve el proceso."""
+    exe = buscar_chrome()
+    if not exe:
+        return None
+    args = [exe, f"--remote-debugging-port={puerto}", "--no-first-run",
+            "--no-default-browser-check", "--autoplay-policy=no-user-gesture-required"]
+    if perfil:
+        args.append(f"--user-data-dir={perfil}")
+    print(f"  lanzando Chrome aparte (puerto {puerto})")
+    return subprocess.Popen(args)
 
 
 def copiar_perfil(origen: Path, destino: Path, refrescar: bool = False) -> Path:
@@ -133,54 +163,65 @@ def copiar_perfil(origen: Path, destino: Path, refrescar: bool = False) -> Path:
 # --------------------------------------------------------------------------
 async def capturar(url: str, cookies: list[dict], perfil: str | None,
                    segundos: int = 25, copia_perfil: bool = False,
-                   refrescar: bool = False) -> dict:
+                   refrescar: bool = False, modo_cdp: bool = False) -> dict:
     from playwright.async_api import async_playwright
 
     peticiones: list[dict] = []
     todas: list[str] = []
 
+    if copia_perfil:
+        origen = Path(perfil or (Path(os.environ.get("LOCALAPPDATA", "")) /
+                                 "Google/Chrome/User Data"))
+        destino = Path(os.environ.get("TEMP", ".")) / "seriedash-perfil"
+        print(f"  copiando perfil {origen} -> {destino}")
+        perfil = str(copiar_perfil(origen, destino, refrescar))
+
+    proceso_chrome = None
     async with async_playwright() as pw:
         navegador = None
         contexto = None
 
-        if copia_perfil:
-            origen = Path(perfil or (Path(os.environ.get("LOCALAPPDATA", "")) /
-                                     "Google/Chrome/User Data"))
-            destino = Path(os.environ.get("TEMP", ".")) / "seriedash-perfil"
-            print(f"  copiando perfil {origen} -> {destino}")
-            perfil = str(copiar_perfil(origen, destino, refrescar))
-
-        # Chrome real (tiene Widevine). Si no está, Edge también sirve.
-        canales = ["chrome", "msedge", None]
-        ultimo_error = None
-        for canal in canales:
-            try:
-                if perfil:
-                    contexto = await pw.chromium.launch_persistent_context(
-                        perfil, channel=canal, headless=False, locale="es-ES",
-                        args=["--autoplay-policy=no-user-gesture-required",
-                              "--disable-blink-features=AutomationControlled"])
-                else:
-                    navegador = await pw.chromium.launch(
-                        channel=canal, headless=False,
-                        args=["--autoplay-policy=no-user-gesture-required"])
-                    contexto = await navegador.new_context(locale="es-ES", user_agent=UA)
-                if canal:
-                    print(f"  navegador: {canal}")
-                break
-            except Exception as exc:  # noqa: BLE001
-                ultimo_error = exc
-                contexto = None
-                navegador = None
-                continue
-        if contexto is None:
-            raise RuntimeError(
-                f"No encuentro Chrome ni Edge instalados ({ultimo_error}). "
-                "Instala Google Chrome o usa --perfil.")
-        if cookies and not perfil:
-            await contexto.add_cookies(cookies)
-
-        pagina = await contexto.new_page()
+        if modo_cdp:
+            proceso_chrome = lanzar_chrome(perfil)
+            if not proceso_chrome:
+                raise RuntimeError("No encuentro Chrome/Edge para lanzar por CDP")
+            time.sleep(4)
+            navegador = await pw.chromium.connect_over_cdp("http://127.0.0.1:9222")
+            contexto = (navegador.contexts[0] if navegador.contexts
+                        else await navegador.new_context())
+            print("  conectado a Chrome por CDP (sin flags de automatización)")
+        else:
+            canales = ["chrome", "msedge", None]
+            ultimo_error = None
+            for canal in canales:
+                try:
+                    if perfil:
+                        contexto = await pw.chromium.launch_persistent_context(
+                            perfil, channel=canal, headless=False, locale="es-ES",
+                            ignore_default_args=["--enable-automation"],
+                            args=["--autoplay-policy=no-user-gesture-required",
+                                  "--disable-blink-features=AutomationControlled",
+                                  "--excludeSwitches=enable-automation"])
+                    else:
+                        navegador = await pw.chromium.launch(
+                            channel=canal, headless=False,
+                            ignore_default_args=["--enable-automation"],
+                            args=["--autoplay-policy=no-user-gesture-required",
+                                  "--disable-blink-features=AutomationControlled",
+                                  "--excludeSwitches=enable-automation"])
+                        contexto = await navegador.new_context(locale="es-ES", user_agent=UA)
+                    if canal:
+                        print(f"  navegador: {canal}")
+                    break
+                except Exception as exc:  # noqa: BLE001
+                    ultimo_error = exc
+                    contexto = None
+                    navegador = None
+            if contexto is None:
+                raise RuntimeError(
+                    f"No encuentro Chrome ni Edge ({ultimo_error}). Instala Chrome.")
+            if cookies and not perfil:
+                await contexto.add_cookies(cookies)
 
         def guardar(req) -> None:
             u = req.url
@@ -191,18 +232,21 @@ async def capturar(url: str, cookies: list[dict], perfil: str | None,
 
         contexto.on("request", guardar)
 
+        paginas = getattr(contexto, "pages", [])
+        pagina = paginas[0] if paginas else await contexto.new_page()
+
         print(f"  abriendo {url[:90]}")
         await pagina.goto(url, wait_until="domcontentloaded", timeout=90_000)
         await asyncio.sleep(3)
 
-        # Aceptar cookies y elegir perfil si aparece
+        # Aceptar consentimiento y elegir perfil si aparece
         for texto in ("Aceptar", "Acepto", "Accept", "Entendido"):
             try:
                 b = pagina.get_by_role("button", name=texto, exact=False).first
                 if await b.count():
                     await b.click(timeout=2000)
                     break
-            except Exception:
+            except Exception:  # noqa: BLE001
                 continue
         try:
             cuerpo = (await pagina.evaluate("document.body.innerText"))[:2000]
@@ -215,15 +259,14 @@ async def capturar(url: str, cookies: list[dict], perfil: str | None,
                             await asyncio.sleep(3)
                             await pagina.goto(url, wait_until="domcontentloaded")
                             break
-                    except Exception:
+                    except Exception:  # noqa: BLE001
                         continue
-        except Exception:
+        except Exception:  # noqa: BLE001
             pass
 
-        # Pulsar reproducir (Prime usa data-testid; otros, botones de play)
+        # Pulsar reproducir
         pulsado = False
-        for sel in ("[data-testid='dp-atf-play-button']",
-                    "a[href*='autoplay=1']",
+        for sel in ("[data-testid='dp-atf-play-button']", "a[href*='autoplay=1']",
                     "button:has-text('Reproducir')", "button:has-text('Play')",
                     "[data-testid*='play' i]", ".playIcon", ".play-button"):
             try:
@@ -233,22 +276,17 @@ async def capturar(url: str, cookies: list[dict], perfil: str | None,
                     print(f"  play pulsado con {sel}")
                     pulsado = True
                     break
-            except Exception:
+            except Exception:  # noqa: BLE001
                 continue
         if not pulsado:
-            print("  no encontré el botón de play; intenta darle tú en la ventana")
+            print("  no encontré el botón de play")
 
-        # Aviso de anuncios de Prime ("Continuar sin anuncios"): puede ser
-        # botón, enlace o simple texto clicable.
+        # Aviso de anuncios
         for texto in ("Continuar sin anuncios", "Continuar sin publicidad",
-                      "Continue without ads", "Omitir anuncios", "Saltar anuncios",
-                      "Saltar"):
-            variantes = (
-                pagina.get_by_role("button", name=texto, exact=False).first,
-                pagina.get_by_role("link", name=texto, exact=False).first,
-                pagina.get_by_text(texto, exact=False).first,
-            )
-            for elemento in variantes:
+                      "Continue without ads", "Omitir anuncios", "Saltar anuncios"):
+            for elemento in (pagina.get_by_role("button", name=texto, exact=False).first,
+                             pagina.get_by_role("link", name=texto, exact=False).first,
+                             pagina.get_by_text(texto, exact=False).first):
                 try:
                     if await elemento.count():
                         await elemento.click(timeout=3000)
@@ -261,19 +299,8 @@ async def capturar(url: str, cookies: list[dict], perfil: str | None,
                 continue
             break
 
-        # Tras el aviso, esperar a que el reproductor cargue de verdad
-        try:
-            for _ in range(10):
-                await asyncio.sleep(2)
-                if "/watch" in pagina.url or await pagina.evaluate(
-                        "() => !!document.querySelector('video')"):
-                    break
-            print("  url tras aviso:", pagina.url[:90])
-        except Exception:  # noqa: BLE001
-            pass
-
-        # Si el reproductor se abrió pero está en pausa, arrancarlo de todas las formas
-        for intento in range(3):
+        # Esperar reproductor y arrancarlo
+        for intento in range(4):
             await asyncio.sleep(4)
             try:
                 estado = await pagina.evaluate(
@@ -282,55 +309,61 @@ async def capturar(url: str, cookies: list[dict], perfil: str | None,
                                      src: (v.currentSrc||'').slice(0,60)} : null; }""")
             except Exception:  # noqa: BLE001
                 estado = None
-            if not estado:
-                continue
-            print(f"  intento {intento + 1}: video ready={estado['ready']} paused={estado['paused']}")
-            if estado["ready"] > 0 and not estado["paused"]:
+            print(f"  intento {intento + 1}: {estado}")
+            if estado and estado["ready"] > 0 and not estado["paused"]:
                 break
-            try:
-                caja = await pagina.evaluate(
-                    """() => { const v = document.querySelector('video');
-                         if (!v) return null; const r = v.getBoundingClientRect();
-                         return {x: r.x + r.width/2, y: r.y + r.height/2}; }""")
-                if caja:
-                    await pagina.mouse.click(caja["x"], caja["y"])
-            except Exception:  # noqa: BLE001
-                pass
-            for tecla in ("k", " ", "Enter"):
+            if estado:
                 try:
-                    await pagina.keyboard.press(tecla)
-                    break
+                    caja = await pagina.evaluate(
+                        """() => { const v = document.querySelector('video');
+                             if (!v) return null; const r = v.getBoundingClientRect();
+                             return {x: r.x + r.width/2, y: r.y + r.height/2}; }""")
+                    if caja:
+                        await pagina.mouse.click(caja["x"], caja["y"])
                 except Exception:  # noqa: BLE001
-                    continue
-            try:
-                await pagina.evaluate(
-                    """() => { const v = document.querySelector('video');
-                         if (!v) return; v.muted = true; const p = v.play();
-                         if (p && p.catch) p.catch(() => {}); }""")
-            except Exception:  # noqa: BLE001
-                pass
+                    pass
+                for tecla in ("k", " ", "Enter"):
+                    try:
+                        await pagina.keyboard.press(tecla)
+                        break
+                    except Exception:  # noqa: BLE001
+                        continue
+                try:
+                    await pagina.evaluate(
+                        """() => { const v = document.querySelector('video');
+                             if (!v) return; v.muted = true;
+                             const pr = v.play(); if (pr && pr.catch) pr.catch(() => {}); }""")
+                except Exception:  # noqa: BLE001
+                    pass
 
-        # Esperar a que salgan pistas o licencia
+        # Texto de error del player, si lo hubiera
+        try:
+            texto_pagina = (await pagina.evaluate("document.body.innerText"))[:400]
+            if "no disponible" in texto_pagina.lower():
+                print("  AVISO: el player dice 'Vídeo no disponible'")
+                print("   ", texto_pagina[:160].replace("\n", " | "))
+        except Exception:  # noqa: BLE001
+            pass
+
+        # Esperar pistas o licencia
         for _ in range(max(6, segundos)):
             await asyncio.sleep(2)
-            if any(any(k in p["url"].lower() for k in MEDIA_HINTS + MANIFEST_HINTS + LICENSE_HINTS)
-                   for p in peticiones):
+            if peticiones:
                 await asyncio.sleep(4)
                 break
 
-        # Diagnóstico por consola: qué se ve y qué se ha capturado
         try:
             print("  url:", pagina.url[:110])
             print("  titulo:", (await pagina.title())[:90])
-            estado = await pagina.evaluate(
+            estado_final = await pagina.evaluate(
                 """() => { const v = document.querySelector('video');
                      return v ? {ready: v.readyState, paused: v.paused,
-                                 src: (v.currentSrc||'').slice(0,60)} : null; }""")
-            print("  video:", estado)
-            texto = (await pagina.evaluate("document.body.innerText"))[:120].replace("\n", " | ")
-            print("  texto:", texto)
+                                 red: v.networkState,
+                                 err: v.error && v.error.code} : null; }""")
+            print("  estado final:", estado_final)
         except Exception as exc:  # noqa: BLE001
             print("  (sin diagnóstico:", type(exc).__name__, ")")
+
         print(f"  peticiones totales: {len(todas)} | interesantes: {len(peticiones)}")
         if VERBOSO:
             from urllib.parse import urlsplit as _split
@@ -342,21 +375,18 @@ async def capturar(url: str, cookies: list[dict], perfil: str | None,
             print("  hosts:", sorted(hosts.items(), key=lambda kv: -kv[1])[:8])
             for u in todas[:25]:
                 print("    ", u.split("?")[0][-100:])
-        for peticion in peticiones[:6]:
-            print("    ", peticion["url"].split("?")[0][-90:])
-        estado_final = await pagina.evaluate(
-            """() => { const v = document.querySelector('video');
-                 return v ? {ready: v.readyState, paused: v.paused,
-                             red: v.networkState, err: v.error && v.error.code} : null; }""") \
-            if True else None
-        print("  estado final:", estado_final)
 
         await contexto.close()
         if navegador is not None:
             await navegador.close()
+        if proceso_chrome is not None:
+            try:
+                proceso_chrome.terminate()
+            except Exception:  # noqa: BLE001
+                pass
 
     resumen = resumir(url, peticiones)
-    print("  peticiones:", len(peticiones),
+    print("  peticiones:", len(todas),
           "| manifiesto:", "sí" if resumen["manifest"] else "no",
           "| pistas:", len(resumen["media"]),
           "| licencia:", "sí" if resumen["license"] else "no")
@@ -441,6 +471,8 @@ def main() -> int:
     ap.add_argument("--capitulo", help="URL del capítulo a capturar (una vez)")
     ap.add_argument("--auto", action="store_true", help="procesar pendientes en bucle")
     ap.add_argument("--segundos", type=int, default=25)
+    ap.add_argument("--cdp", action="store_true",
+                    help="lanza Chrome aparte y se conecta por CDP (sin flags de automatizacion)")
     ap.add_argument("--perfil-copia", action="store_true",
                     help="copia tu perfil de Chrome (sesion + Widevine) y lo usa")
     ap.add_argument("--refrescar-perfil", action="store_true",
