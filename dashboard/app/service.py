@@ -32,7 +32,7 @@ def episodes_of(series_id: int) -> list[dict]:
     return db.q(
         "SELECT e.*, j.id AS job_id, j.status AS job_status, j.progress AS job_progress,"
         " j.error AS job_error FROM episodes e LEFT JOIN jobs j ON j.episode_id=e.id"
-        " WHERE e.series_id=? ORDER BY e.season, e.number",
+        " WHERE e.series_id=? ORDER BY e.season DESC, e.number DESC",
         (series_id,),
     )
 
@@ -94,9 +94,10 @@ def enqueue_series(series_id: int) -> int:
 
 
 def season_groups(episodes: list[dict]) -> list[dict]:
-    """Agrupa capítulos por temporada y marca cuáles están completas (colapsar)."""
+    """Agrupa capítulos por temporada (más nueva arriba) y marca completas."""
     from itertools import groupby
 
+    # episodes_of ya viene ORDER BY season DESC, number DESC
     grupos: list[dict] = []
     for season, items_iter in groupby(episodes, key=lambda e: e["season"]):
         items = list(items_iter)
@@ -112,12 +113,14 @@ def season_groups(episodes: list[dict]) -> list[dict]:
             "bajados": bajados,
             "total": len(items),
         })
+    # Abrir la temporada más nueva incompleta (la primera no completa de la lista).
     abierta = None
     for g in grupos:
         if not g["completa"]:
             abierta = g["season"]
+            break
     if abierta is None and grupos:
-        abierta = grupos[-1]["season"]
+        abierta = grupos[0]["season"]
     for g in grupos:
         g["abierta"] = g["season"] == abierta
     return grupos
