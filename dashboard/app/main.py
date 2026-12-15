@@ -27,7 +27,7 @@ from . import router
 from . import db, notify, plugins, scheduler, service
 from .downloader import downloader
 
-APP_VERSION = "2026-12-15.14"
+APP_VERSION = "2026-12-15.15"
 
 # Sirve para saber exactamente qué código corre en el contenedor, sin depender
 # del número de versión (que se olvida de subir).
@@ -1207,6 +1207,33 @@ async def series_mark_got(sid: int, request: Request):
     ids = _parse_ids(form.getlist("ep"))
     _mark_got(ids, 1)
     return JSONResponse({"ok": True, "ids": ids})
+
+
+@app.post("/series/{sid}/seasons/{season}/mark-got")
+async def season_mark_got(sid: int, season: int):
+    """Marca como descargada toda la temporada (salvo lo no emitido o en curso)
+    y saca de la cola lo que estuviera pendiente."""
+    hoy = date.today().isoformat()
+    rows = db.q(
+        "SELECT e.id, e.got, e.status, e.air_date, j.id AS job_id, j.status AS job_status"
+        " FROM episodes e LEFT JOIN jobs j ON j.episode_id=e.id"
+        " WHERE e.series_id=? AND e.season=?",
+        (sid, season),
+    )
+    ids: list[int] = []
+    for r in rows:
+        if r["got"] and r["status"] == "done":
+            continue
+        if r["air_date"] and r["air_date"] > hoy:
+            continue
+        # Uno en curso acabará como descargado; cancelarlo lo devolvería a 'new'.
+        if r["job_status"] == "running":
+            continue
+        if r["job_status"] == "pending":
+            db.x("DELETE FROM jobs WHERE id=? AND status='pending'", (r["job_id"],))
+        ids.append(r["id"])
+    _mark_got(ids, 1)
+    return JSONResponse({"ok": True, "ids": ids, "season": season})
 
 
 @app.post("/episodes/{eid}/got")

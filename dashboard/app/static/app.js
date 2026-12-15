@@ -192,3 +192,37 @@ document.addEventListener("click", async (ev) => {
     btn.disabled = false;
   }
 });
+
+document.addEventListener("click", async (ev) => {
+  const btn = ev.target.closest("[data-mark-season]");
+  if (!btn) return;
+  ev.preventDefault();
+  if (!confirm("¿Marcar como descargada toda la temporada " + btn.dataset.season + "?")) return;
+  btn.disabled = true;
+  try {
+    const data = await postForm(btn.getAttribute("data-mark-season"), new FormData());
+    if (!data.ok) throw new Error(data.error || "Error");
+    const block = btn.closest("details");
+    data.ids.forEach((id) => {
+      const row = document.querySelector('tr[data-ep="' + id + '"]');
+      if (!row) return;
+      const cell = row.querySelector("[data-got-cell]");
+      if (cell) cell.innerHTML = gotCell(id, 1, window.location.pathname);
+      const st = row.querySelector("[data-status-cell]");
+      if (st) st.innerHTML = '<span class="sd-badge done">descargado</span>';
+      const cb = row.querySelector('input[name="ep"]');
+      if (cb) cb.remove();
+    });
+    if (block) {
+      const rows = [...block.querySelectorAll("tr[data-ep]")];
+      const hechos = rows.filter((r) => r.querySelector("[data-got-cell] .done, [data-status-cell] .done")).length;
+      const count = block.querySelector("[data-season-count]");
+      if (count) count.textContent = hechos + "/" + rows.length;
+      if (hechos === rows.length) btn.remove();
+    }
+  } catch (e) {
+    alert(e.message || "No se pudo marcar");
+  } finally {
+    btn.disabled = false;
+  }
+});

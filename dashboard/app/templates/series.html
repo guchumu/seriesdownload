@@ -105,17 +105,25 @@
     <summary>
       <div class="d-flex flex-wrap align-items-center gap-2 me-auto">
         <span class="fw-semibold">Temporada {{ season }}</span>
-        <span class="sd-pill">{{ g.bajados }}/{{ g.total }}</span>
+        <span class="sd-pill" data-season-count>{{ g.bajados }}/{{ g.total }}</span>
         {% if g.completa %}<span class="sd-badge done">completa</span>{% endif %}
       </div>
-      {% if s.platform_kind == 'download' and not g.completa %}
+      {% if (s.platform_kind == 'download' and not g.completa) or g.bajados < g.total %}
       <div class="d-flex flex-wrap gap-1" onclick="event.preventDefault()">
+        {% if s.platform_kind == 'download' and not g.completa %}
         <button type="button" class="btn btn-sm btn-primary"
                 data-download-selected="/series/{{ s.id }}/download-selected"
                 data-bulk-source="#t{{ season }}">Descargar sel.</button>
         <button type="button" class="btn btn-sm btn-outline-secondary"
                 data-bulk-mark="/series/{{ s.id }}/mark-got"
                 data-bulk-source="#t{{ season }}">Marcar sel.</button>
+        {% endif %}
+        {% if g.bajados < g.total %}
+        <button type="button" class="btn btn-sm btn-outline-secondary"
+                data-mark-season="/series/{{ s.id }}/seasons/{{ season }}/mark-got"
+                data-season="{{ season }}"
+                title="Marcar como descargados todos los capítulos ya emitidos de la temporada">Marcar todo</button>
+        {% endif %}
       </div>
       {% endif %}
     </summary>
