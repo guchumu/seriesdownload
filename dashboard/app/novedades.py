@@ -1,14 +1,11 @@
 """Novedades de televisión española en abierto.
 
 Fuentes (sin cookies ni DRM):
-  1. Atresplayer U7D — grabaciones de los últimos días (Antena 3, laSexta,
-     Neox, Nova, Mega, Atreseries).
-  2. Parrilla TVmaze ` /schedule?country=ES ` — capítulos con red (TVE,
-     Antena 3, Cuatro, Telecinco…).
-  3. RTVE Play API — vídeos recientes con programa asociado.
+  1. Atresplayer U7D por canal y día (Antena 3, laSexta, Neox…).
+  2. Parrilla TVmaze `/schedule?country=ES`.
+  3. RTVE Play API (vídeos recientes con programa).
 
-El foco del panel es Atresplayer / RTVE / Mitele (Mediaset). Netflix, Disney,
-Prime, Max, etc. quedan fuera de este listado.
+Foco: Atresplayer / RTVE / Mitele.
 """
 
 from __future__ import annotations
@@ -17,6 +14,7 @@ import datetime as dt
 import re
 import threading
 import time
+import unicodedata
 from dataclasses import dataclass
 from urllib.parse import urljoin
 from zoneinfo import ZoneInfo
@@ -31,11 +29,9 @@ TVMAZE_SCHEDULE = "https://api.tvmaze.com/schedule"
 RTVE_VIDEOS = "https://www.rtve.es/api/videos.json"
 UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
       "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36")
-CACHE_TTL = 1800  # 30 min
+CACHE_TTL = 900  # 15 min
 
-# Canal / red TVmaze o Atresplayer → clave del panel
 PLATAFORMAS: dict[str, str] = {
-    # Atresmedia → Atresplayer
     "antena 3": "atresplayer",
     "lasexta": "atresplayer",
     "la sexta": "atresplayer",
@@ -45,7 +41,6 @@ PLATAFORMAS: dict[str, str] = {
     "atreseries": "atresplayer",
     "atresplayer": "atresplayer",
     "atresplayer premium": "atresplayer",
-    # RTVE
     "tve": "rtve",
     "la 1": "rtve",
     "la 2": "rtve",
@@ -54,7 +49,6 @@ PLATAFORMAS: dict[str, str] = {
     "24 horas": "rtve",
     "rtve": "rtve",
     "rtve play": "rtve",
-    # Mediaset → Mitele
     "telecinco": "mitele",
     "cuatro": "mitele",
     "fdf": "mitele",
@@ -67,14 +61,22 @@ PLATAFORMAS: dict[str, str] = {
     "mediaset infinity": "mitele",
 }
 
-# Nombres bonitos para el filtro de la UI
 NOMBRES_FOCO: dict[str, str] = {
-    "atresplayer": "Atresplayer (A3, laSexta…)",
+    "atresplayer": "Atresplayer",
     "rtve": "RTVE Play",
-    "mitele": "Mitele (Telecinco, Cuatro…)",
+    "mitele": "Mitele",
 }
 
+# Ruido habitual en U7D (televenta / casinos / relleno).
+RUIDO = re.compile(
+    r"juwelo|galer[ií]a del coleccionista|sportium|mega casino|"
+    r"casa de juego|pokerstars|televenta|teletienda|"
+    r"pazy:|hor[oó]scopo|el tiempo\b",
+    re.I,
+)
+
 EP_RE = re.compile(r"(?:T|S)?(\d{1,2})\s*[xXeE]\s*(\d{1,3})|Cap[ií]tulo\s+(\d+)", re.I)
+FUENTE_PRIO = {"atresplayer-u7d": 0, "rtve": 1, "tvmaze": 2}
 
 
 @dataclass
@@ -91,7 +93,7 @@ class Novedad:
     estreno: bool = False
     url: str = ""
     fuente: str = ""
-    # Rellenados en la vista
+    emisiones: int = 1
     en_biblioteca: bool = False
     serie_id: int = 0
 
@@ -104,15 +106,31 @@ def _clave(nombre: str) -> str:
     return PLATAFORMAS.get((nombre or "").strip().lower(), "")
 
 
+def _norm(texto: str) -> str:
+    t = unicodedata.normalize("NFKD", (texto or "").lower())
+    t = "".join(ch for ch in t if not unicodedata.combining(ch))
+    return re.sub(r"[^a-z0-9]+", " ", t).strip()
+
+
 def _poster_atres(img: dict | None) -> str:
+    """Atresplayer solo sirve bien 1280x720 en muchos clippings (300x450 → 503)."""
     if not img:
         return ""
-    base = img.get("pathVertical") or img.get("pathHorizontal") or ""
-    if not base:
-        return ""
-    if base.endswith("/"):
-        return base + "300x450.jpg"
-    return base
+    candidatos = [
+        img.get("pathVertical"),
+        img.get("pathHorizontal"),
+        ((img.get("images") or {}).get("VERTICAL") or {}).get("path"),
+        ((img.get("images") or {}).get("HORIZONTAL") or {}).get("path"),
+    ]
+    for base in candidatos:
+        if not base:
+            continue
+        if base.endswith("/"):
+            return base + "1280x720.jpg"
+        if re.search(r"\.(jpe?g|png|webp)(\?|$)", base, re.I):
+            return base
+        return base.rstrip("/") + "/1280x720.jpg"
+    return ""
 
 
 def _parse_ep(titulo: str) -> tuple[int, int]:
@@ -124,59 +142,101 @@ def _parse_ep(titulo: str) -> tuple[int, int]:
     return int(m.group(1)), int(m.group(2))
 
 
-def _atres_u7d(desde: dt.date, hasta: dt.date, timeout: float = 25.0) -> list[Novedad]:
-    """Grabaciones U7D de Atresplayer (canales en abierto + temáticos)."""
+def _item_atres(item: dict, canal: str, desde: dt.date, hasta: dt.date) -> Novedad | None:
+    start = item.get("startTime")
+    if not start:
+        return None
+    when = dt.datetime.fromtimestamp(start / 1000, tz=dt.timezone.utc)
+    fecha = when.astimezone(TZ_ES).date()
+    if fecha < desde or fecha > hasta:
+        return None
+    titulo = (item.get("title") or "?").strip()
+    if RUIDO.search(titulo) or titulo.upper().startswith("CINE:"):
+        return None
+    temporada, numero = _parse_ep(titulo)
+    fmt = (item.get("linkFormat") or {}).get("url") or ""
+    grab = (item.get("link") or {}).get("url") or ""
+    url = urljoin(ATRES_WEB, fmt or grab) if (fmt or grab) else ""
+    hora = when.astimezone(TZ_ES).strftime("%H:%M")
+    sticker = item.get("stickerU7D") or "Emitido en TV"
+    return Novedad(
+        fecha=fecha.isoformat(),
+        serie=titulo,
+        capitulo=f"{sticker} · {hora}",
+        temporada=temporada,
+        numero=numero,
+        plataforma=_clave(canal) or "atresplayer",
+        canal=canal,
+        poster=_poster_atres(item.get("image")),
+        url=url,
+        fuente="atresplayer-u7d",
+    )
+
+
+def _filas_dia(page: dict, desde: dt.date, hasta: dt.date) -> list[tuple[dt.date, str]]:
+    """Filas tipo 'Martes 15' → (fecha, href)."""
+    out: list[tuple[dt.date, str]] = []
+    for row in page.get("rows") or []:
+        href = row.get("href") or ""
+        m = re.search(r"/(\d{2})-(\d{2})-(\d{4})$", href)
+        if not m:
+            continue
+        try:
+            dia = dt.date(int(m.group(3)), int(m.group(2)), int(m.group(1)))
+        except ValueError:
+            continue
+        if desde <= dia <= hasta:
+            out.append((dia, href))
+    return out
+
+
+def _atres_u7d(desde: dt.date, hasta: dt.date, timeout: float = 30.0) -> list[Novedad]:
+    """U7D por canal: filas diarias (cubre laSexta/A3…) + últimas emisiones."""
     salida: list[Novedad] = []
     headers = {"User-Agent": UA, "Accept": "application/json"}
     try:
         with httpx.Client(timeout=timeout, headers=headers, follow_redirects=True) as client:
             info = client.get(f"{ATRES_API}/client/v1/info/u7d/").json()
-            # Página «Todos»: una fila por canal.
-            todos = next((c for c in info if (c.get("title") or "").lower() == "todos"), None)
-            if not todos:
-                return []
-            page = client.get(todos["link"]["href"]).json()
-            for row in page.get("rows") or []:
-                href = row.get("href")
-                if not href:
+            canales = [c for c in info if (c.get("title") or "").lower() != "todos"]
+            for canal_info in canales:
+                canal = (canal_info.get("title") or "Atresplayer").strip()
+                if "premium" in canal.lower():
                     continue
-                titulo_fila = row.get("title") or ""
-                # «Antena 3 U7D» → canal Antena 3
-                canal = titulo_fila.replace(" U7D", "").replace("U7D", "").strip() or "Atresplayer"
-                if canal.lower().startswith("cine"):
-                    continue  # películas sueltas: ruido para series
-                clave = _clave(canal) or "atresplayer"
                 try:
-                    data = client.get(href, params={"size": 40, "page": 0}).json()
-                except httpx.HTTPError:
+                    page = client.get(canal_info["link"]["href"]).json()
+                except (httpx.HTTPError, KeyError, TypeError):
                     continue
-                for item in data.get("itemRows") or []:
-                    start = item.get("startTime")
-                    if not start:
-                        continue
-                    when = dt.datetime.fromtimestamp(start / 1000, tz=dt.timezone.utc)
-                    fecha = when.astimezone(TZ_ES).date()
-                    if fecha < desde or fecha > hasta:
-                        continue
-                    titulo = (item.get("title") or "?").strip()
-                    temporada, numero = _parse_ep(titulo)
-                    # Preferimos la ficha del programa (FORMAT) para poder añadirla;
-                    # la grabación U7D es solo la emisión concreta.
-                    fmt = (item.get("linkFormat") or {}).get("url") or ""
-                    grab = (item.get("link") or {}).get("url") or ""
-                    url = urljoin(ATRES_WEB, fmt or grab) if (fmt or grab) else ""
-                    salida.append(Novedad(
-                        fecha=fecha.isoformat(),
-                        serie=titulo,
-                        capitulo=item.get("stickerU7D") or "Emitido en TV",
-                        temporada=temporada,
-                        numero=numero,
-                        plataforma=clave,
-                        canal=canal,
-                        poster=_poster_atres(item.get("image")),
-                        url=url,
-                        fuente="atresplayer-u7d",
-                    ))
+
+                hrefs: list[str] = [h for _d, h in _filas_dia(page, desde, hasta)]
+                # Fallback: «Últimas emisiones | Canal»
+                if not hrefs:
+                    for row in page.get("rows") or []:
+                        titulo = (row.get("title") or "").lower()
+                        if "últimas emisiones" in titulo or "ultimas emisiones" in titulo:
+                            if "cine" in titulo or "otros canales" in titulo:
+                                continue
+                            if row.get("href"):
+                                hrefs.append(row["href"])
+                                break
+
+                for href in hrefs:
+                    page_n = 0
+                    while page_n < 3:  # hasta ~120 ítems/canal/día
+                        try:
+                            data = client.get(href, params={"size": 40, "page": page_n}).json()
+                        except httpx.HTTPError:
+                            break
+                        items = data.get("itemRows") or []
+                        if not items:
+                            break
+                        for item in items:
+                            nov = _item_atres(item, canal, desde, hasta)
+                            if nov:
+                                salida.append(nov)
+                        info_p = data.get("pageInfo") or {}
+                        if not info_p.get("hasNext"):
+                            break
+                        page_n += 1
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
         return salida
     return salida
@@ -226,13 +286,23 @@ def _tvmaze_es(fecha: dt.date, timeout: float = 20.0) -> list[Novedad]:
     return salida
 
 
+def _rtve_poster(thumb) -> str:
+    if isinstance(thumb, str) and thumb.startswith("http"):
+        return thumb
+    if isinstance(thumb, dict):
+        for key in ("url", "src", "href"):
+            val = thumb.get(key) or ""
+            if isinstance(val, str) and val.startswith("http"):
+                return val
+    return ""
+
+
 def _rtve_recientes(desde: dt.date, hasta: dt.date, timeout: float = 25.0) -> list[Novedad]:
-    """Vídeos RTVE con programa; prioriza los que traen episodio/temporada."""
     salida: list[Novedad] = []
     try:
         with httpx.Client(timeout=timeout, headers={"User-Agent": UA}, follow_redirects=True) as client:
             resp = client.get(RTVE_VIDEOS, params={
-                "size": 60, "page": 0,
+                "size": 80, "page": 0,
                 "order": "publicationDate", "orderCriteria": "DESC",
             })
     except httpx.HTTPError:
@@ -246,7 +316,6 @@ def _rtve_recientes(desde: dt.date, hasta: dt.date, timeout: float = 25.0) -> li
 
     for it in items:
         pub = (it.get("publicationDate") or "").strip()
-        # "15-12-2026 11:52:28"
         try:
             fecha = dt.datetime.strptime(pub[:10], "%d-%m-%Y").date()
         except ValueError:
@@ -258,12 +327,17 @@ def _rtve_recientes(desde: dt.date, hasta: dt.date, timeout: float = 25.0) -> li
         if not serie:
             continue
         topic = (it.get("mainTopic") or "") + " " + (it.get("title") or "")
-        # Filtra informativos puros sin número de episodio.
         episodio = int(it.get("episode") or 0)
         temp_txt = it.get("temporada") or ""
         mtemp = re.search(r"(\d+)", str(temp_txt))
         temporada = int(mtemp.group(1)) if mtemp else 0
-        if episodio <= 0 and re.search(r"informativo|telediario|noticias|news", topic, re.I):
+        # Informativos / deportes sueltos sin episodio → ruido.
+        if episodio <= 0 and re.search(
+            r"informativo|telediario|noticias|news|deportes|voleibol|f[uú]tbol",
+            topic, re.I,
+        ):
+            continue
+        if RUIDO.search(serie) or RUIDO.search(it.get("title") or ""):
             continue
         titulo_cap = (it.get("title") or "").strip()
         if episodio:
@@ -272,9 +346,6 @@ def _rtve_recientes(desde: dt.date, hasta: dt.date, timeout: float = 25.0) -> li
                 capitulo += f" · {titulo_cap}"
         else:
             capitulo = titulo_cap or "Programa"
-        thumb = it.get("thumbnail") or ""
-        if isinstance(thumb, dict):
-            thumb = thumb.get("url") or ""
         salida.append(Novedad(
             fecha=fecha.isoformat(),
             serie=serie.strip(),
@@ -283,52 +354,70 @@ def _rtve_recientes(desde: dt.date, hasta: dt.date, timeout: float = 25.0) -> li
             numero=episodio,
             plataforma="rtve",
             canal="RTVE",
-            poster=thumb if isinstance(thumb, str) else "",
+            poster=_rtve_poster(it.get("thumbnail")),
             url=it.get("htmlUrl") or "",
             fuente="rtve",
         ))
     return salida
 
 
+def _mejor(a: Novedad, b: Novedad) -> Novedad:
+    """Elige la ficha más útil al fusionar duplicados."""
+    pa, pb = FUENTE_PRIO.get(a.fuente, 9), FUENTE_PRIO.get(b.fuente, 9)
+    if pa != pb:
+        base, other = (a, b) if pa < pb else (b, a)
+    else:
+        base, other = (a, b) if bool(a.poster) >= bool(b.poster) else (b, a)
+    if not base.poster and other.poster:
+        base.poster = other.poster
+    if not base.url and other.url:
+        base.url = other.url
+    if other.temporada and not base.temporada:
+        base.temporada, base.numero = other.temporada, other.numero
+        if other.capitulo and "T" in other.capitulo:
+            base.capitulo = other.capitulo
+    base.emisiones = (a.emisiones or 1) + (b.emisiones or 1)
+    return base
+
+
 def _agrupar(items: list[Novedad], hoy: str) -> list[Novedad]:
-    vistos: set[tuple[str, str, str, str]] = set()
-    unicos: list[Novedad] = []
+    # 1) Una entrada por programa+día+canal (colapsa reemisiones U7D).
+    por_canal: dict[tuple[str, str, str], Novedad] = {}
     for item in items:
-        marca = (item.fecha, item.serie.lower(), item.plataforma, item.capitulo.lower())
-        if marca in vistos:
-            continue
-        vistos.add(marca)
         item.estreno = item.fecha > hoy
-        unicos.append(item)
+        key = (item.fecha, _norm(item.serie), _norm(item.canal) or item.plataforma)
+        if key in por_canal:
+            por_canal[key] = _mejor(por_canal[key], item)
+        else:
+            item.emisiones = 1
+            por_canal[key] = item
 
-    grupos: dict[tuple[str, str, str], list[Novedad]] = {}
-    for item in unicos:
-        grupos.setdefault((item.fecha, item.serie.lower(), item.plataforma), []).append(item)
+    # 2) Si el mismo programa sale el mismo día en U7D y TVmaze, fusionar.
+    por_serie: dict[tuple[str, str, str], Novedad] = {}
+    for item in por_canal.values():
+        key = (item.fecha, _norm(item.serie), item.plataforma)
+        if key in por_serie:
+            por_serie[key] = _mejor(por_serie[key], item)
+        else:
+            por_serie[key] = item
 
-    agrupados: list[Novedad] = []
-    for _clave, lista in grupos.items():
-        lista.sort(key=lambda n: (n.temporada, n.numero, n.capitulo))
-        base = lista[0]
-        if len(lista) > 1:
-            numeros = sorted({(n.temporada, n.numero) for n in lista if n.numero})
-            if len(numeros) > 1 and len({t for t, _n in numeros}) == 1:
-                temporada = numeros[0][0]
-                rango = f"T{temporada:02d}E{numeros[0][1]:02d}"
-                if numeros[-1][1] != numeros[0][1]:
-                    rango += f"–E{numeros[-1][1]:02d}"
-                base.capitulo = f"{rango} · {len(lista)} emisiones"
-            else:
-                base.capitulo = f"{len(lista)} emisiones · {base.capitulo}"
-        agrupados.append(base)
-
-    agrupados.sort(key=lambda n: (n.fecha, n.serie.lower()), reverse=True)
+    agrupados = list(por_serie.values())
+    for item in agrupados:
+        if item.emisiones > 1 and "emisiones" not in (item.capitulo or "").lower():
+            item.capitulo = f"{item.emisiones} emisiones · {item.capitulo}"
+    agrupados.sort(key=lambda n: (n.fecha, n.canal.lower(), n.serie.lower()), reverse=True)
     return agrupados
+
+
+def canales_disponibles(items: list[Novedad]) -> list[str]:
+    vistos = sorted({i.canal for i in items if i.canal}, key=str.lower)
+    return vistos
 
 
 def novedades(desde: int = -3, hasta: int = 3) -> list[Novedad]:
     """Emisiones entre hoy+desde y hoy+hasta (días). Cacheado."""
     hoy = dt.date.today()
-    clave = f"es:{desde}:{hasta}:{hoy.isoformat()}"
+    clave = f"es2:{desde}:{hasta}:{hoy.isoformat()}"
     with _lock:
         guardado = _cache.get(clave)
         if guardado and time.time() - guardado[0] < CACHE_TTL:

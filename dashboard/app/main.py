@@ -25,7 +25,7 @@ from . import router
 from . import db, notify, plugins, scheduler, service
 from .downloader import downloader
 
-APP_VERSION = "2026-12-15.1"
+APP_VERSION = "2026-12-15.2"
 
 # Sirve para saber exactamente qué código corre en el contenedor, sin depender
 # del número de versión (que se olvida de subir).
@@ -990,13 +990,16 @@ def _mark_got(ids: list[int], got: int) -> None:
 
 
 @app.get("/novedades", response_class=HTMLResponse)
-async def novedades_page(request: Request, dias: int = 3, plataforma: str = ""):
+async def novedades_page(request: Request, dias: int = 3, plataforma: str = "",
+                         canal: str = ""):
     dias = max(0, min(7, dias))
     items = await asyncio.to_thread(novedades_mod.novedades, -dias, dias)
+    items = [n for n in items if n.plataforma in db.FOCO_KEYS]
+    canales = novedades_mod.canales_disponibles(items)
     if plataforma:
         items = [n for n in items if n.plataforma == plataforma]
-    else:
-        items = [n for n in items if n.plataforma in db.FOCO_KEYS]
+    if canal:
+        items = [n for n in items if (n.canal or "").lower() == canal.lower()]
 
     mis_series = {
         (s["title"] or "").lower(): s
@@ -1009,7 +1012,6 @@ async def novedades_page(request: Request, dias: int = 3, plataforma: str = ""):
         if not item.poster and serie:
             item.poster = serie["poster"]
 
-    # Emitidos en tu biblioteca (solo plataformas en foco) en los últimos 30 días
     placeholders = ",".join("?" for _ in db.FOCO_KEYS)
     recientes = db.q(
         "SELECT e.*, s.title AS serie, s.id AS serie_id, s.poster, p.name AS plataforma"
@@ -1020,10 +1022,9 @@ async def novedades_page(request: Request, dias: int = 3, plataforma: str = ""):
         " ORDER BY e.air_date DESC, s.title LIMIT 60",
         db.FOCO_KEYS,
     )
-    nombres = dict(novedades_mod.NOMBRES_FOCO)
     return render(request, "novedades.html", items=items, dias=dias,
-                  plataforma=plataforma, recientes=recientes,
-                  nombres=nombres)
+                  plataforma=plataforma, canal=canal, canales=canales,
+                  recientes=recientes, nombres=dict(novedades_mod.NOMBRES_FOCO))
 
 
 @app.get("/pendientes", response_class=HTMLResponse)
