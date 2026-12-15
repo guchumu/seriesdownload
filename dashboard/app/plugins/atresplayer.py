@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import re
 from pathlib import Path
 from urllib.parse import parse_qs, urljoin, urlparse
@@ -148,15 +149,33 @@ class AtresplayerPlugin(BasePlugin):
                 "y pon 'atresplayer.txt' en Ajustes > Atresplayer."
             )
         eid = episode.get("external_id") or ""
-        headers = {"User-Agent": UA, "Cookie": cookies, "Accept": "application/json"}
-        async with httpx.AsyncClient(timeout=30, headers=headers) as client:
-            r = await client.get(f"{API}/player/v1/episode/{eid}")
-            if r.status_code == 403:
-                raise PluginError("Atresplayer: sesion caducada o cuenta sin acceso (renueva la cookie).")
-            if r.status_code != 200:
-                raise PluginError(f"Atresplayer: player HTTP {r.status_code}")
-            data = r.json()
-        for source in data.get("sources") or []:
-            if source.get("type") == "application/vnd.apple.mpegurl" and source.get("src"):
-                return source["src"]
-        raise PluginError("Atresplayer: el player no devolvio un manifiesto HLS.")
+        if not eid:
+            raise PluginError("Atresplayer: el capítulo no tiene external_id; vuelve a escanear la serie.")
+        headers = {
+            "User-Agent": UA,
+            "Cookie": cookies,
+            "Accept": "application/json",
+            "Origin": WEB,
+            "Referer": f"{WEB}/",
+        }
+        ultimo = ""
+        async with httpx.AsyncClient(timeout=30, headers=headers, follow_redirects=True) as client:
+            for intento in range(3):
+                try:
+                    r = await client.get(f"{API}/player/v1/episode/{eid}")
+                except httpx.HTTPError as exc:
+                    ultimo = str(exc)
+                    await asyncio.sleep(1.2 * (intento + 1))
+                    continue
+                if r.status_code == 403:
+                    raise PluginError(
+                        "Atresplayer: sesión caducada o cuenta sin acceso (renueva la cookie)."
+                    )
+                if r.status_code != 200:
+                    raise PluginError(f"Atresplayer: player HTTP {r.status_code}")
+                data = r.json()
+                for source in data.get("sources") or []:
+                    if source.get("type") == "application/vnd.apple.mpegurl" and source.get("src"):
+                        return source["src"]
+                raise PluginError("Atresplayer: el player no devolvió un manifiesto HLS.")
+        raise PluginError(f"Atresplayer: sin conexión al player ({ultimo or 'error de red'}).")

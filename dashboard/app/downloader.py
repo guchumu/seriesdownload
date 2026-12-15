@@ -200,7 +200,7 @@ class Downloader:
 
         plugin = plugins.get(platform)
         try:
-            stream = await plugin.resolve(series, episode)
+            stream = await self._resolve_con_reintentos(plugin, series, episode)
         except plugins.PluginError as exc:
             self._fail(job_id, ep_id, str(exc))
             return
@@ -217,13 +217,16 @@ class Downloader:
         outdir.mkdir(parents=True, exist_ok=True)
         quality = int(series.get("quality") or 720)
         subs = (series.get("subs") or "").strip()
+        cfg = db.platform_config(platform)
 
         cmd = [
-            YTDLP, "--no-color", "--newline", "--no-playlist",
+            YTDLP, "--no-color", "--newline", "--no-playlist", "--continue",
             "-f", f"bv*[height<={quality}]+ba*/b[height<={quality}]/bv*+ba*",
             "--merge-output-format", "mp4",
-            "--retries", "10", "--fragment-retries", "20", "--concurrent-fragments", "8",
+            "--retries", "15", "--fragment-retries", "30",
+            "--concurrent-fragments", "4",
         ]
+        cmd += self._ytdlp_session_args(platform, cfg, stream)
         audio = (series.get("audio") or "").strip()
         if audio and audio != "any":
             cmd += ["-S", f"lang:{audio}"]
@@ -243,7 +246,7 @@ class Downloader:
         assert proc.stdout is not None
         async for raw in proc.stdout:
             line = raw.decode("utf-8", "replace").rstrip()
-            tail = (tail + [line])[-15:]
+            tail = (tail + [line])[-30:]
             self._parse_progress(job_id, line)
             if loop.time() - last_push > 1.5:
                 last_push = loop.time()
@@ -258,18 +261,22 @@ class Downloader:
             db.x("UPDATE episodes SET status='new', updated_at=? WHERE id=?", (db.now(), ep_id))
             return
 
-        final = outdir / f"{base}.mp4"
-        if code != 0 or not final.exists():
-            self._fail(job_id, ep_id, "\n".join(tail[-4:]) or f"yt-dlp salio con codigo {code}")
+        final = self._find_output(outdir, base)
+        if final is None:
+            self._fail(job_id, ep_id, self._ytdlp_error(tail, code))
+            return
+        # Si yt-dlp salió con error pero el fichero está completo, lo damos por bueno.
+        if code != 0 and final.stat().st_size < 100_000:
+            self._fail(job_id, ep_id, self._ytdlp_error(tail, code))
             return
 
         rel = str(final.relative_to(db.DATA))
         db.x(
-            "UPDATE episodes SET status='done', file=?, size=?, updated_at=? WHERE id=?",
+            "UPDATE episodes SET status='done', got=1, file=?, size=?, updated_at=? WHERE id=?",
             (rel, final.stat().st_size, db.now(), ep_id),
         )
         db.x(
-            "UPDATE jobs SET status='done', progress=100, finished_at=?, speed=NULL, eta=NULL WHERE id=?",
+            "UPDATE jobs SET status='done', progress=100, finished_at=?, speed=NULL, eta=NULL, error=NULL WHERE id=?",
             (db.now(), job_id),
         )
         db.log(
@@ -277,6 +284,110 @@ class Downloader:
             "ok",
             f"/series/{series['id']}",
         )
+
+    # ------------------------------------------------------------------
+    # yt-dlp (Atresplayer / RTVE / Mitele)
+    # ------------------------------------------------------------------
+    async def _resolve_con_reintentos(self, plugin, series: dict, episode: dict,
+                                      intentos: int = 3) -> str:
+        """Resuelve la URL de descarga; reintenta cortes de red (ConnectError)."""
+        import httpx
+
+        from . import plugins
+
+        ultimo: Exception | None = None
+        for n in range(intentos):
+            try:
+                return await plugin.resolve(series, episode)
+            except plugins.PluginError:
+                raise
+            except (httpx.HTTPError, OSError, TimeoutError) as exc:
+                ultimo = exc
+                await asyncio.sleep(1.5 * (n + 1))
+        raise plugins.PluginError(
+            f"No se pudo resolver el capítulo tras {intentos} intentos: {ultimo}"
+        )
+
+    @staticmethod
+    def _ytdlp_session_args(platform: dict, cfg: dict, stream: str) -> list[str]:
+        """Cookies y cabeceras de sesión para que los fragmentos HLS no fallen a mitad."""
+        args: list[str] = [
+            "--user-agent",
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+        ]
+        referer = ""
+        key = platform.get("key") or ""
+        if key == "atresplayer" or "atresplayer" in (stream or ""):
+            referer = "https://www.atresplayer.com/"
+        elif key == "rtve" or "rtve.es" in (stream or ""):
+            referer = "https://www.rtve.es/"
+        elif key == "mitele" or "mitele" in (stream or ""):
+            referer = "https://www.mitele.es/"
+        if referer:
+            args += ["--referer", referer, "--add-header", f"Origin: {referer.rstrip('/')}"]
+
+        cookie_path = Downloader._cookie_file_for(platform, cfg)
+        if cookie_path and cookie_path.is_file():
+            args += ["--cookies", str(cookie_path)]
+            return args
+
+        # Cookie en config (cabecera cruda) → fichero temporal Netscape mínimo.
+        raw = (cfg.get("cookie") or "").strip()
+        if raw and "atresplayer" in key:
+            tmp = db.COOKIES_DIR / f".ytdlp-{key}.txt"
+            try:
+                Downloader._write_netscape_cookie(tmp, "atresplayer.com", raw)
+                args += ["--cookies", str(tmp)]
+            except OSError:
+                args += ["--add-header", f"Cookie: {raw}"]
+        return args
+
+    @staticmethod
+    def _write_netscape_cookie(path: Path, domain: str, header: str) -> None:
+        lines = [
+            "# Netscape HTTP Cookie File",
+            "# SerieDash · generado para yt-dlp",
+        ]
+        for part in header.split(";"):
+            part = part.strip()
+            if "=" not in part:
+                continue
+            name, value = part.split("=", 1)
+            lines.append(
+                f".{domain.lstrip('.')}\tTRUE\t/\tFALSE\t0\t{name.strip()}\t{value.strip()}"
+            )
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    @staticmethod
+    def _find_output(outdir: Path, base: str) -> Path | None:
+        """Busca el fichero final aunque yt-dlp haya dejado mkv/webm en vez de mp4."""
+        prefer = (".mp4", ".mkv", ".webm", ".m4a")
+        candidatos: list[Path] = []
+        for ext in prefer:
+            p = outdir / f"{base}{ext}"
+            if p.is_file() and p.stat().st_size > 0:
+                candidatos.append(p)
+        if not candidatos:
+            for p in sorted(outdir.glob(f"{base}.*")):
+                if p.suffix.lower() in prefer and p.is_file() and p.stat().st_size > 0:
+                    candidatos.append(p)
+        if not candidatos:
+            return None
+        candidatos.sort(key=lambda p: (prefer.index(p.suffix.lower())
+                                       if p.suffix.lower() in prefer else 99,
+                                       -p.stat().st_size))
+        return candidatos[0]
+
+    @staticmethod
+    def _ytdlp_error(tail: list[str], code: int) -> str:
+        errores = [ln for ln in tail if "ERROR:" in ln or "error:" in ln]
+        if errores:
+            return "\n".join(errores[-3:])[:1200]
+        utiles = [ln for ln in tail if ln and not ln.startswith("[download]")]
+        if utiles:
+            return ("\n".join(utiles[-6:]) + f"\n(yt-dlp código {code})")[:1200]
+        return f"yt-dlp salió con código {code} y no dejó fichero final."
 
     # ------------------------------------------------------------------
     # Descarga de DASH protegido con Widevine
