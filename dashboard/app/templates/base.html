@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}SerieDash{% endblock %}</title>
-  <link rel="stylesheet" href="/static/vendor/bootstrap.min.css">
-  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/vendor/bootstrap.min.css?v=5.3">
+  <link rel="stylesheet" href="/static/style.css?v={{ app_version }}">
 </head>
 <body>
 <nav class="navbar navbar-expand-lg sd-navbar sticky-top">
@@ -45,7 +45,7 @@
   <footer class="sd-foot">SerieDash · {{ app_version }}</footer>
 </main>
 
-<script src="/static/vendor/bootstrap.bundle.min.js"></script>
-<script src="/static/app.js"></script>
+<script src="/static/vendor/bootstrap.bundle.min.js?v=5.3"></script>
+<script src="/static/app.js?v={{ app_version }}"></script>
 </body>
 </html>

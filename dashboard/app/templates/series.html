@@ -6,9 +6,9 @@
 <div class="row g-3 mb-3">
   <div class="col-12 col-lg-8">
     <div class="sd-card h-100">
-      <div class="d-flex gap-3">
+      <div class="sd-hero">
         {% if s.poster %}
-          <img class="sd-poster flex-shrink-0" src="{{ s.poster }}" alt="">
+          <img class="sd-poster" src="{{ s.poster }}" alt="" width="104" height="146" loading="lazy">
         {% endif %}
         <div class="min-w-0 flex-grow-1">
           <h1 class="h4 mb-1 text-truncate-2">{{ s.title }}{% if s.year %} <span class="text-secondary fw-normal">{{ s.year }}</span>{% endif %}</h1>
@@ -102,8 +102,8 @@
   {% set season = g.season %}
   {% set items = g["items"] %}
   <details class="sd-card mb-2 sd-season" {% if g.abierta %}open{% endif %}>
-    <summary class="d-flex flex-wrap justify-content-between align-items-center gap-2">
-      <div class="d-flex flex-wrap align-items-center gap-2">
+    <summary>
+      <div class="d-flex flex-wrap align-items-center gap-2 me-auto">
         <span class="fw-semibold">Temporada {{ season }}</span>
         <span class="sd-pill">{{ g.bajados }}/{{ g.total }}</span>
         {% if g.completa %}<span class="sd-badge done">completa</span>{% endif %}
