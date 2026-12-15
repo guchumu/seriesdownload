@@ -355,18 +355,31 @@ form.inline { display: inline-block; margin: 0; }
 .nov-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .9rem; }
 .nov-ep { color: var(--sd-dim); font-size: .8rem; }
 
-details.plat {
+details.plat, details.sd-season {
   border: 1px solid var(--sd-line); border-radius: 10px;
   background: rgba(255,255,255,.015); margin-bottom: .45rem; overflow: hidden;
 }
-details.plat > summary {
-  display: flex; align-items: center; gap: .45rem; flex-wrap: wrap;
-  padding: .5rem .7rem; cursor: pointer; list-style: none; user-select: none;
+details.sd-season {
+  background: linear-gradient(180deg, var(--sd-panel), #10161e);
+  padding: 0;
 }
-details.plat > summary::-webkit-details-marker { display: none; }
-details.plat > summary::before { content: "▸"; color: var(--sd-dim); font-size: .75rem; }
-details.plat[open] > summary::before { transform: rotate(90deg); display: inline-block; }
-details.plat[open] > summary { border-bottom: 1px solid var(--sd-line); background: rgba(61,180,255,.06); }
+details.plat > summary, details.sd-season > summary {
+  display: flex; align-items: center; gap: .45rem; flex-wrap: wrap;
+  padding: .55rem .75rem; cursor: pointer; list-style: none; user-select: none;
+}
+details.plat > summary::-webkit-details-marker,
+details.sd-season > summary::-webkit-details-marker { display: none; }
+details.plat > summary::before,
+details.sd-season > summary::before {
+  content: "▸"; color: var(--sd-dim); font-size: .75rem; transition: transform .15s;
+}
+details.plat[open] > summary::before,
+details.sd-season[open] > summary::before { transform: rotate(90deg); display: inline-block; }
+details.plat[open] > summary,
+details.sd-season[open] > summary {
+  border-bottom: 1px solid var(--sd-line); background: rgba(61,180,255,.06);
+}
+details.sd-season .table-responsive { padding: 0 .5rem .5rem; }
 .plat-name { font-weight: 600; }
 .plat-body { padding: .7rem .8rem; }
 .plat-block { margin-top: .65rem; padding-top: .65rem; border-top: 1px dashed var(--sd-line); }

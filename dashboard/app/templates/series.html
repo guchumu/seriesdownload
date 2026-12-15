@@ -95,14 +95,21 @@
 
 <div class="d-flex justify-content-between align-items-center mb-2">
   <h2 class="h5 mb-0">Capítulos <span class="text-secondary fw-normal">({{ episodes|length }})</span></h2>
+  <span class="text-secondary small">Temporadas completas van plegadas</span>
 </div>
 
-{% for season, items in episodes|groupby("season") %}
-  <div class="sd-card mb-3">
-    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
-      <div class="fw-semibold">Temporada {{ season }}</div>
-      {% if s.platform_kind == 'download' %}
-      <div class="d-flex flex-wrap gap-1">
+{% for g in seasons %}
+  {% set season = g.season %}
+  {% set items = g.items %}
+  <details class="sd-card mb-2 sd-season" {% if g.abierta %}open{% endif %}>
+    <summary class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <div class="d-flex flex-wrap align-items-center gap-2">
+        <span class="fw-semibold">Temporada {{ season }}</span>
+        <span class="sd-pill">{{ g.bajados }}/{{ g.total }}</span>
+        {% if g.completa %}<span class="sd-badge done">completa</span>{% endif %}
+      </div>
+      {% if s.platform_kind == 'download' and not g.completa %}
+      <div class="d-flex flex-wrap gap-1" onclick="event.preventDefault()">
         <button type="button" class="btn btn-sm btn-primary"
                 data-download-selected="/series/{{ s.id }}/download-selected"
                 data-bulk-source="#t{{ season }}">Descargar sel.</button>
@@ -111,8 +118,8 @@
                 data-bulk-source="#t{{ season }}">Marcar sel.</button>
       </div>
       {% endif %}
-    </div>
-    <div class="table-responsive">
+    </summary>
+    <div class="table-responsive mt-2">
       <table class="table table-sm table-hover align-middle sd-table mb-0" id="t{{ season }}">
         <thead>
           <tr>
@@ -185,6 +192,6 @@
         </tbody>
       </table>
     </div>
-  </div>
+  </details>
 {% endfor %}
 {% endblock %}

@@ -22,12 +22,12 @@ async def check_all() -> None:
 
 def _trigger() -> CronTrigger:
     st = db.settings()
-    cron = st.get("cron") or "0 4 * * 1"
+    cron = st.get("cron") or "0 6 * * *"
     tz = st.get("timezone") or "Europe/Madrid"
     try:
         return CronTrigger.from_crontab(cron, timezone=tz)
     except ValueError:
-        return CronTrigger.from_crontab("0 4 * * 1", timezone="Europe/Madrid")
+        return CronTrigger.from_crontab("0 6 * * *", timezone="Europe/Madrid")
 
 
 def configure() -> None:

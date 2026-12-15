@@ -25,7 +25,7 @@ from . import router
 from . import db, notify, plugins, scheduler, service
 from .downloader import downloader
 
-APP_VERSION = "2026-12-15.6"
+APP_VERSION = "2026-12-15.7"
 
 # Sirve para saber exactamente qué código corre en el contenedor, sin depender
 # del número de versión (que se olvida de subir).
@@ -120,7 +120,11 @@ async def series_detail(request: Request, sid: int):
     if not s:
         return back("/library", err="Serie no encontrada")
     eps = service.episodes_of(sid)
-    return render(request, "series.html", s=s, episodes=eps, today=date.today().isoformat())
+    return render(
+        request, "series.html", s=s, episodes=eps,
+        seasons=service.season_groups(eps),
+        today=date.today().isoformat(),
+    )
 
 
 @app.get("/add", response_class=HTMLResponse)

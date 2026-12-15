@@ -87,10 +87,40 @@ def enqueue_series(series_id: int) -> int:
         return 0
     rows = db.q(
         "SELECT id FROM episodes WHERE series_id=? AND status IN ('new','error')"
-        " AND season>=? ORDER BY season, number",
+        " AND IFNULL(got,0)=0 AND season>=? ORDER BY season, number",
         (series_id, int(series["season_from"] or 1)),
     )
     return sum(1 for r in rows if enqueue_episode(r["id"]))
+
+
+def season_groups(episodes: list[dict]) -> list[dict]:
+    """Agrupa capítulos por temporada y marca cuáles están completas (colapsar)."""
+    from itertools import groupby
+
+    grupos: list[dict] = []
+    for season, items_iter in groupby(episodes, key=lambda e: e["season"]):
+        items = list(items_iter)
+        completa = all(
+            bool(e.get("got")) or e.get("status") in ("done", "skipped")
+            for e in items
+        )
+        bajados = sum(1 for e in items if e.get("got") or e.get("status") == "done")
+        grupos.append({
+            "season": season,
+            "items": items,
+            "completa": completa,
+            "bajados": bajados,
+            "total": len(items),
+        })
+    abierta = None
+    for g in grupos:
+        if not g["completa"]:
+            abierta = g["season"]
+    if abierta is None and grupos:
+        abierta = grupos[-1]["season"]
+    for g in grupos:
+        g["abierta"] = g["season"] == abierta
+    return grupos
 
 
 async def add_series(platform_key: str, url: str) -> dict:
@@ -164,6 +194,8 @@ async def refresh_series(series_id: int) -> dict:
             f"Nuevos capitulos: {series['title']} ({platform['name']})\n{detalle}"
             + (f"\n  ... y {new - 8} mas" if new > 8 else "")
         )
+        if queued:
+            msg += f"\nEncolados para descarga: {queued}"
         if notify.configured():
             await notify.send(msg)
     return {"new": new, "queued": queued, "total": len(infos)}

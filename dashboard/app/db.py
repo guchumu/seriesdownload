@@ -63,7 +63,7 @@ DEFAULT_SETTINGS = {
     "audio": "es",
     "subs": "es",
     "workers": "2",
-    "cron": "0 4 * * 1",          # lunes 04:00
+    "cron": "0 6 * * *",          # todos los días 06:00
     "timezone": "Europe/Madrid",
     "auto_download": "1",
     "telegram_token": "",
@@ -115,6 +115,10 @@ def init() -> None:
             )
         for k, v in DEFAULT_SETTINGS.items():
             c.execute("INSERT OR IGNORE INTO settings(key,value) VALUES (?,?)", (k, v))
+        # Migración suave: el cron antiguo semanal pasa a diario.
+        c.execute(
+            "UPDATE settings SET value='0 6 * * *' WHERE key='cron' AND value='0 4 * * 1'"
+        )
     apply_seed()
 
 
