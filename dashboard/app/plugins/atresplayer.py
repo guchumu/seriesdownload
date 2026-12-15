@@ -233,11 +233,14 @@ class AtresplayerPlugin(BasePlugin):
                 )
                 current = spage.get("currentSeason") or {}
                 m2 = re.search(r"Temporada\s+(\d+)", season.get("title") or "", re.I)
+                m3 = re.search(r"/temporada-(\d+)/?$", (season.get("link") or {}).get("url") or "", re.I)
+                # La API lista las temporadas de la más nueva a la más vieja.
                 snum = int(
                     season.get("seasonNumber")
                     or current.get("seasonNumber")
                     or (int(m2.group(1)) if m2 else 0)
-                    or idx
+                    or (int(m3.group(1)) if m3 else 0)
+                    or (len(seasons) - idx + 1)
                 )
                 rows = spage.get("rows") or []
                 ep_row = next((r for r in rows if r.get("type") == "EPISODE"), None)

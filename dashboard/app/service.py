@@ -97,9 +97,14 @@ def season_groups(episodes: list[dict]) -> list[dict]:
     """Agrupa capítulos por temporada (más nueva arriba) y marca completas."""
     from itertools import groupby
 
-    # episodes_of ya viene ORDER BY season DESC, number DESC
+    # Temporada más alta arriba (la 1 abajo) y, dentro, el capítulo más alto primero.
+    ordenados = sorted(
+        episodes,
+        key=lambda e: (int(e["season"] or 0), int(e["number"] or 0)),
+        reverse=True,
+    )
     grupos: list[dict] = []
-    for season, items_iter in groupby(episodes, key=lambda e: e["season"]):
+    for season, items_iter in groupby(ordenados, key=lambda e: int(e["season"] or 0)):
         items = list(items_iter)
         completa = all(
             bool(e.get("got")) or e.get("status") in ("done", "skipped")
