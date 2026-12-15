@@ -37,7 +37,60 @@ def episodes_of(series_id: int) -> list[dict]:
     )
 
 
+def _remap_by_external_id(series_id: int, infos) -> None:
+    """Si la plataforma renumera (p.ej. temporadas por año), mueve cada fila a su nuevo
+    hueco según external_id para que estado, descarga y cola sigan al capítulo correcto."""
+    destino = {ep.external_id: (ep.season, ep.number) for ep in infos if ep.external_id}
+    if not destino:
+        return
+    rows = db.q("SELECT id, season, number, external_id, status, got FROM episodes"
+                " WHERE series_id=?", (series_id,))
+    por_hueco = {(r["season"], r["number"]): r for r in rows}
+    vistos: set[str] = set()
+    movers: dict[int, tuple[int, int]] = {}
+    for r in rows:
+        eid = r["external_id"] or ""
+        if eid in destino and eid not in vistos:
+            vistos.add(eid)
+            if (r["season"], r["number"]) != destino[eid]:
+                movers[r["id"]] = destino[eid]
+    if not movers:
+        return
+
+    def libre_de_estado(r: dict) -> bool:
+        return not r["got"] and r["status"] in ("new", "tracked", "error", "skipped")
+
+    # El hueco destino puede estar ocupado por un capítulo que ya no lista la plataforma:
+    # se borra si no tiene nada bajado ni en cola; si no, ese capítulo no se mueve.
+    borrar: set[int] = set()
+    cambiado = True
+    while cambiado:
+        cambiado = False
+        borrar.clear()
+        for rid, hueco in list(movers.items()):
+            ocupante = por_hueco.get(hueco)
+            if not ocupante or ocupante["id"] in movers:
+                continue
+            if libre_de_estado(ocupante) and (ocupante["external_id"] or "") not in destino:
+                borrar.add(ocupante["id"])
+            else:
+                del movers[rid]
+                cambiado = True
+
+    for rid in borrar:
+        db.x("DELETE FROM episodes WHERE id=?", (rid,))
+    for rid in movers:
+        db.x("UPDATE episodes SET season=?, number=0 WHERE id=?", (-rid, rid))
+    for rid, (season, number) in movers.items():
+        db.x("UPDATE episodes SET season=?, number=?, updated_at=? WHERE id=?",
+             (season, number, db.now(), rid))
+    db.log(f"Serie {series_id}: {len(movers)} capítulos renumerados por la plataforma", "info",
+           f"/series/{series_id}")
+
+
 def upsert_episodes(series_id: int, infos, track: bool) -> list:
+    infos = list(infos)
+    _remap_by_external_id(series_id, infos)
     new = []
     for ep in infos:
         row = db.one(

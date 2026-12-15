@@ -108,6 +108,44 @@ def _path_candidates(path: str) -> list[str]:
     return out
 
 
+_TEMPORADA_RE = re.compile(r"Temporada\s+(\d{1,2})\b", re.I)
+_TEMPORADA_URL_RE = re.compile(r"/temporada-(\d{1,2})/?$", re.I)
+_YEAR_RE = re.compile(r"\b(19[5-9]\d|20\d\d)\b")
+
+
+def season_numbers(seasons: list[dict]) -> list[int]:
+    """Número de cada temporada de la ficha, en el orden de la API (la más nueva primero).
+
+    «Temporada N» manda. Si todas llevan año («La Voz 2026» … «La Voz 2019»), la más
+    antigua es la 1 y la más nueva la N. Si no, /temporada-N/ de la URL o el orden inverso.
+    """
+    total = len(seasons)
+    explicit: list[int | None] = []
+    years: list[int | None] = []
+    for season in seasons:
+        title = season.get("title") or ""
+        m = _TEMPORADA_RE.search(title)
+        explicit.append(int(season.get("seasonNumber") or 0) or (int(m.group(1)) if m else None))
+        y = _YEAR_RE.search(title)
+        years.append(int(y.group(1)) if y else None)
+
+    if total and all(explicit):
+        return [int(n) for n in explicit]
+    if total and all(years):
+        # Empate de año: la que la API lista más abajo es la más vieja.
+        cronologico = sorted(range(total), key=lambda i: (years[i], -i))
+        out = [0] * total
+        for rank, i in enumerate(cronologico, start=1):
+            out[i] = rank
+        return out
+
+    out = []
+    for idx, season in enumerate(seasons):
+        m = _TEMPORADA_URL_RE.search((season.get("link") or {}).get("url") or "")
+        out.append(explicit[idx] or (int(m.group(1)) if m else 0) or (total - idx))
+    return out
+
+
 def _search_query_from_path(path: str) -> str:
     parts = [p for p in (path or "").strip("/").split("/") if p]
     if not parts:
@@ -257,25 +295,14 @@ class AtresplayerPlugin(BasePlugin):
 
             seasons = page.get("seasons") or []
             episodes: list[EpisodeInfo] = []
-            for idx, season in enumerate(seasons, start=1):
+            for season, snum in zip(seasons, season_numbers(seasons)):
                 sid = parse_qs(urlparse(season["link"]["href"]).query).get("seasonId", [""])[0]
                 if not sid:
                     continue
                 spage = await self._get(
                     client,
                     f"{API}/client/v1/page/format/{fmt_id}?seasonId={sid}",
-                    f"temporada {idx}",
-                )
-                current = spage.get("currentSeason") or {}
-                m2 = re.search(r"Temporada\s+(\d+)", season.get("title") or "", re.I)
-                m3 = re.search(r"/temporada-(\d+)/?$", (season.get("link") or {}).get("url") or "", re.I)
-                # La API lista las temporadas de la más nueva a la más vieja.
-                snum = int(
-                    season.get("seasonNumber")
-                    or current.get("seasonNumber")
-                    or (int(m2.group(1)) if m2 else 0)
-                    or (int(m3.group(1)) if m3 else 0)
-                    or (len(seasons) - idx + 1)
+                    f"temporada {snum}",
                 )
                 rows = spage.get("rows") or []
                 ep_row = next((r for r in rows if r.get("type") == "EPISODE"), None)
