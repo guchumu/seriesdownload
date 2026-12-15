@@ -31,7 +31,7 @@ from . import router
 from . import db, notify, plugins, scheduler, service
 from .downloader import downloader, human_size
 
-APP_VERSION = "2026-12-15.20"
+APP_VERSION = "2026-12-15.21"
 
 # Sirve para saber exactamente qué código corre en el contenedor, sin depender
 # del número de versión (que se olvida de subir).

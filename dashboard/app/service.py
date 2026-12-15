@@ -44,21 +44,41 @@ def _remap_by_external_id(series_id: int, infos) -> None:
     if not destino:
         return
     rows = db.q("SELECT id, season, number, external_id, status, got FROM episodes"
-                " WHERE series_id=?", (series_id,))
-    por_hueco = {(r["season"], r["number"]): r for r in rows}
-    vistos: set[str] = set()
-    movers: dict[int, tuple[int, int]] = {}
-    for r in rows:
-        eid = r["external_id"] or ""
-        if eid in destino and eid not in vistos:
-            vistos.add(eid)
-            if (r["season"], r["number"]) != destino[eid]:
-                movers[r["id"]] = destino[eid]
-    if not movers:
-        return
+                " WHERE series_id=? ORDER BY id", (series_id,))
 
     def libre_de_estado(r: dict) -> bool:
         return not r["got"] and r["status"] in ("new", "tracked", "error", "skipped")
+
+    # Un reescaneo antiguo que solo casaba por hueco pudo dejar el mismo capítulo en dos
+    # filas (la vieja en el hueco equivocado y otra nueva en el bueno). Se queda una: la
+    # que tenga algo bajado o en cola y, a igualdad, la que ya está en su sitio.
+    por_eid: dict[str, list[dict]] = {}
+    for r in rows:
+        eid = r["external_id"] or ""
+        if eid in destino:
+            por_eid.setdefault(eid, []).append(r)
+    duplicados: set[int] = set()
+    elegidas: list[dict] = []
+    for eid, grupo in por_eid.items():
+        grupo.sort(key=lambda r: (libre_de_estado(r),
+                                  (r["season"], r["number"]) != destino[eid]))
+        elegidas.append(grupo[0])
+        duplicados.update(r["id"] for r in grupo[1:] if libre_de_estado(r))
+    rows = [r for r in rows if r["id"] not in duplicados]
+
+    por_hueco = {(r["season"], r["number"]): r for r in rows}
+    movers: dict[int, tuple[int, int]] = {}
+    for r in elegidas:
+        hueco = destino[r["external_id"]]
+        if (r["season"], r["number"]) != hueco:
+            movers[r["id"]] = hueco
+    for rid in duplicados:
+        db.x("DELETE FROM episodes WHERE id=?", (rid,))
+    if duplicados:
+        db.log(f"Serie {series_id}: {len(duplicados)} capítulos duplicados eliminados", "info",
+               f"/series/{series_id}")
+    if not movers:
+        return
 
     # El hueco destino puede estar ocupado por un capítulo que ya no lista la plataforma:
     # se borra si no tiene nada bajado ni en cola; si no, ese capítulo no se mueve.
