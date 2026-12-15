@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ s.title }} · SerieDash{% endblock %}
 {% block content %}
+{% from "_series_auto.html" import series_auto %}
 {% set labels = {"new":"nuevo","queued":"en cola","downloading":"descargando","done":"descargado","error":"error","tracked":"emitido","skipped":"omitido"} %}
 
 <div class="row g-3 mb-3">
@@ -19,8 +20,23 @@
             {% else %}
               <span class="sd-badge new">descarga</span>
             {% endif %}
-            <span class="sd-badge {{ 'done' if s.monitored else 'skipped' }}">{{ "activa" if s.monitored else "pausada" }}</span>
             <span class="text-secondary small">check: {{ s.last_check or "nunca" }}</span>
+          </div>
+          <div class="sd-serie-auto-box d-flex flex-wrap align-items-center gap-2 mb-2">
+            {{ series_auto(s, "/series/" ~ s.id) }}
+            <span class="text-secondary small">
+            {% if s.platform_kind != 'download' %}
+              {{ "Se comprueba y avisa de capítulos nuevos." if s.monitored else "No se comprueba ni avisa." }}
+            {% elif not s.monitored %}
+              Pausada: se siguen buscando capítulos nuevos pero <b>no se encolan solos</b>. «Bajar» y «Descargar pendientes» funcionan.
+            {% elif auto.mode != 'play' %}
+              Activa, pero el Auto global está <b>{{ auto.label }}</b> en Biblioteca: no se encola nada hasta ▶ Activo.
+            {% elif not auto.auto_download %}
+              Activa, pero la descarga automática está desactivada en Ajustes.
+            {% else %}
+              Los capítulos nuevos se encolan solos al comprobar.
+            {% endif %}
+            </span>
           </div>
           {% if s.description %}
             <p class="text-secondary small mb-2 sd-desc">{{ s.description }}</p>
@@ -34,9 +50,6 @@
               <button class="btn btn-sm btn-outline-light">Descargar pendientes</button>
             </form>
             {% endif %}
-            <form method="post" action="/series/{{ s.id }}/toggle" class="d-inline">
-              <button class="btn btn-sm btn-outline-secondary">{{ "Pausar" if s.monitored else "Reanudar" }}</button>
-            </form>
             {% if s.url %}
               <a class="btn btn-sm btn-outline-secondary" href="{{ s.url }}" target="_blank" rel="noopener">Abrir</a>
               <button type="button" class="btn btn-sm btn-outline-secondary" data-copy="{{ s.url }}">Copiar URL</button>
@@ -78,12 +91,6 @@
         <div class="col-6">
           <label class="form-label mb-0">Desde temp.</label>
           <input class="form-control form-control-sm" type="number" name="season_from" min="1" value="{{ s.season_from }}">
-        </div>
-        <div class="col-12">
-          <div class="form-check mb-1">
-            <input class="form-check-input" type="checkbox" name="monitored" id="mon{{ s.id }}" {{ "checked" if s.monitored }}>
-            <label class="form-check-label small" for="mon{{ s.id }}">Comprobar semanalmente lo nuevo</label>
-          </div>
         </div>
         <div class="col-12">
           <button class="btn btn-sm btn-primary w-100">Guardar perfil</button>

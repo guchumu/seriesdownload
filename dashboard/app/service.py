@@ -190,7 +190,8 @@ async def refresh_series(series_id: int) -> dict:
     db.x("UPDATE series SET last_check=? WHERE id=?", (db.now(), series_id))
     queued = 0
     mode = db.auto_mode()
-    if (platform["kind"] == "download" and series["monitored"] and mode == "play"
+    serie_activa = series_auto_on(series)
+    if (platform["kind"] == "download" and serie_activa and mode == "play"
             and db.settings().get("auto_download", "0") == "1"):
         queued = enqueue_series(series_id)
     if new:
@@ -211,12 +212,41 @@ async def refresh_series(series_id: int) -> dict:
             msg += f"\nEncolados para descarga: {queued}"
         elif mode != "play":
             msg += f"\nAuto {AUTO_LABELS[mode]}: no se encola nada."
+        elif platform["kind"] == "download" and not serie_activa:
+            msg += "\nAuto pausada en esta serie: no se encola (usa Bajar en la ficha)."
         if notify.configured():
             await notify.send(msg)
-    return {"new": new, "queued": queued, "total": len(infos)}
+    return {"new": new, "queued": queued, "total": len(infos), "auto_on": serie_activa}
 
 
 AUTO_LABELS = {"play": "activo", "pause": "pausado", "stop": "parado"}
+
+
+def series_auto_on(series: dict) -> bool:
+    """Auto-descarga por serie: la columna `monitored` (1 = Auto activo, 0 = pausada).
+
+    Pausada sigue refrescando la lista de capítulos pero nunca encola sola;
+    Bajar / Descargar pendientes a mano siguen funcionando.
+    """
+    return bool(series.get("monitored"))
+
+
+def set_series_auto(series_id: int, on: bool) -> dict | None:
+    series = get_series(series_id)
+    if not series:
+        return None
+    db.x("UPDATE series SET monitored=? WHERE id=?", (1 if on else 0, series_id))
+    db.log(f"Auto {'activo' if on else 'pausada'}: {series['title']}", "info",
+           f"/series/{series_id}")
+    return {**series, "monitored": 1 if on else 0}
+
+
+def series_to_scan() -> list[int]:
+    """Series que repasa «Comprobar todo»: todas las de descarga (las pausadas solo
+    refrescan capítulos) y las de solo aviso que sigan activas."""
+    return [r["id"] for r in db.q(
+        "SELECT s.id FROM series s JOIN platforms p ON p.key=s.platform_key"
+        " WHERE p.kind='download' OR s.monitored=1 ORDER BY s.id")]
 
 
 def auto_status() -> dict:

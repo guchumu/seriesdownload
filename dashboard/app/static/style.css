@@ -402,6 +402,9 @@ details.sd-season .sd-table { min-width: 600px; }
   white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, Menlo, monospace;
 }
 
+.sd-serie-auto { white-space: nowrap; font-weight: 600; }
+tr.sd-row-paused td:not(:nth-last-child(2)) { opacity: .6; }
+
 .alert { font-size: .86rem; }
 .dropdown-menu-dark { --bs-dropdown-bg: #151c26; --bs-dropdown-border-color: var(--sd-line); }
 .navbar-toggler { border-color: var(--sd-line); padding: .25rem .45rem; }

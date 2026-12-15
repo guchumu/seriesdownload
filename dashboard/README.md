@@ -47,6 +47,12 @@ docker compose up -d
    (pendientes y en curso), pone `auto_download=0` y no descarga nada hasta
    volver a Activo o Pausa. Se guarda en el ajuste `auto_mode`. En
    instalaciones nuevas `auto_download` empieza desactivado.
+7. **Auto por serie** (columna *Auto-descarga* de Biblioteca y botón en la ficha):
+   *▶ Auto: activo* / *⏸ Auto: pausada*, guardado en `series.monitored`. Una serie
+   se encola sola solo si Auto global = Activo, `auto_download=1` y la serie está
+   activa. Pausada se sigue comprobando (lista de capítulos y aviso de nuevos)
+   pero no encola nada; *Bajar* y *Descargar pendientes* a mano siguen
+   funcionando. En series de solo aviso el botón pausa la comprobación y los avisos.
 
 ## Cookies paso a paso
 

@@ -15,8 +15,7 @@ async def check_all(manual: bool = False) -> None:
     if not manual and db.auto_mode() != "play":
         db.log(f"Comprobación programada omitida: auto {service.AUTO_LABELS[db.auto_mode()]}")
         return
-    ids = [r["id"] for r in db.q("SELECT id FROM series WHERE monitored=1 ORDER BY id")]
-    for sid in ids:
+    for sid in service.series_to_scan():
         if not manual and db.auto_mode() != "play":
             db.log("Comprobación programada interrumpida desde Biblioteca", "warn")
             return

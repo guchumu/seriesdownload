@@ -1,0 +1,18 @@
+{# Auto-descarga por serie (columna `monitored`). Pausada: se sigue comprobando, no se encola sola. #}
+{% macro series_auto(s, next, extra_class="") %}
+{% set on = s.monitored %}
+{% if s.platform_kind == 'download' %}
+  {% set label = "Auto: activo" if on else "Auto: pausada" %}
+  {% set tip = "Pulsa para pausar la descarga automática de esta serie (no se borra nada; Bajar a mano sigue funcionando)" if on
+               else "Pulsa para reactivar la descarga automática de capítulos nuevos de esta serie" %}
+{% else %}
+  {% set label = "Avisos: activos" if on else "Avisos: pausados" %}
+  {% set tip = "Pulsa para dejar de comprobar y avisar de esta serie" if on
+               else "Pulsa para volver a comprobar y avisar de capítulos nuevos" %}
+{% endif %}
+<form method="post" action="/series/{{ s.id }}/auto/{{ 'off' if on else 'on' }}" class="d-inline">
+  <input type="hidden" name="next" value="{{ next }}">
+  <button class="btn btn-sm sd-serie-auto {{ 'btn-success' if on else 'btn-warning' }} {{ extra_class }}"
+          title="{{ tip }}" aria-pressed="{{ 'true' if on else 'false' }}">{{ "▶" if on else "⏸" }} {{ label }}</button>
+</form>
+{% endmacro %}

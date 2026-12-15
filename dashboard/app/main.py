@@ -27,7 +27,7 @@ from . import router
 from . import db, notify, plugins, scheduler, service
 from .downloader import downloader
 
-APP_VERSION = "2026-12-15.15"
+APP_VERSION = "2026-12-15.16"
 
 # Sirve para saber exactamente qué código corre en el contenedor, sin depender
 # del número de versión (que se olvida de subir).
@@ -235,7 +235,8 @@ async def series_check(sid: int):
         res = await service.refresh_series(sid)
     except plugins.PluginError as exc:
         return back(f"/series/{sid}", err=str(exc)[:300])
-    return back(f"/series/{sid}", msg=f"{res['new']} nuevos, {res['queued']} en cola")
+    pausa = "" if res.get("auto_on", True) else " (Auto pausada en esta serie)"
+    return back(f"/series/{sid}", msg=f"{res['new']} nuevos, {res['queued']} en cola{pausa}")
 
 
 def _aviso_parado() -> str:
@@ -260,25 +261,57 @@ async def series_download_selected(sid: int, request: Request):
     return back(f"/series/{sid}", msg=f"{n} capitulos a la cola{_aviso_parado()}")
 
 
+def _series_auto_msg(s: dict) -> str:
+    if s["platform_kind"] != "download":
+        return f"{s['title']}: avisos {'activos' if s['monitored'] else 'pausados'}"
+    if not s["monitored"]:
+        return (f"{s['title']}: Auto pausada. Se siguen buscando capítulos nuevos "
+                f"pero no se encolan solos; Bajar a mano sigue funcionando.")
+    extra = ""
+    if db.auto_mode() != "play":
+        extra = f" (Auto global {service.AUTO_LABELS[db.auto_mode()]}: no encolará hasta ▶ Activo)"
+    elif db.settings().get("auto_download", "0") != "1":
+        extra = " (descarga automática desactivada en Ajustes)"
+    return f"{s['title']}: Auto activo{extra}"
+
+
+@app.post("/series/{sid}/auto/{state}")
+async def series_auto(sid: int, state: str, request: Request):
+    form = await request.form()
+    nxt = (form.get("next") or f"/series/{sid}").strip()
+    if not nxt.startswith("/"):
+        nxt = f"/series/{sid}"
+    if state not in ("on", "off"):
+        return back(nxt, err="Acción desconocida")
+    s = service.set_series_auto(sid, state == "on")
+    if not s:
+        return back("/library", err="Serie no encontrada")
+    ruta, _, ancla = nxt.partition("#")
+    resp = back(ruta, msg=_series_auto_msg(s))
+    if ancla:
+        resp.headers["location"] += "#" + ancla
+    return resp
+
+
 @app.post("/series/{sid}/toggle")
 async def series_toggle(sid: int):
     s = service.get_series(sid)
-    if s:
-        db.x("UPDATE series SET monitored=? WHERE id=?", (0 if s["monitored"] else 1, sid))
-    return back(f"/series/{sid}", msg="Seguimiento actualizado")
+    if not s:
+        return back("/library", err="Serie no encontrada")
+    s = service.set_series_auto(sid, not s["monitored"])
+    return back(f"/series/{sid}", msg=_series_auto_msg(s))
 
 
 @app.post("/series/{sid}/profile")
 async def series_profile(sid: int, request: Request):
     form = await request.form()
     db.x(
-        "UPDATE series SET quality=?, audio=?, subs=?, season_from=?, monitored=? WHERE id=?",
+        "UPDATE series SET quality=?, audio=?, subs=?, season_from=? WHERE id=?",
         (
             int(form.get("quality") or 720),
             (form.get("audio") or "es").strip(),
             (form.get("subs") or "").strip(),
             int(form.get("season_from") or 1),
-            1 if form.get("monitored") else 0,
             sid,
         ),
     )
