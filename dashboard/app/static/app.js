@@ -12,18 +12,27 @@
     return `<div class="progress"><span style="width:${v}%"></span></div>`;
   }
 
+  const reorder = !!(rows && rows.dataset.reorder);
+  const MOVES = [["top", "⤒", "Primero"], ["up", "↑", "Subir"], ["down", "↓", "Bajar"], ["bottom", "⤓", "Último"]];
+
   function fmt(j) {
     const title = `T${String(j.season).padStart(2, "0")}E${String(j.number).padStart(2, "0")}`;
     const name = (j.episode_title || "").replace(/</g, "&lt;");
     const prog = j.status === "running"
       ? `${bar(j.progress)}<small>${(j.progress || 0).toFixed(1)}% ${j.speed || ""} ${j.eta ? "ETA " + j.eta : ""}</small>`
       : (j.status === "error" ? `<small class="dim">${(j.error || "").slice(0, 120)}</small>` : "");
-    return `<td>${badge(j.status)}</td>
+    const moves = reorder && j.status === "pending"
+      ? MOVES.map(([w, icon, t]) =>
+        `<button class="small" data-job-move="${j.id}" data-where="${w}" title="${t}">${icon}</button>`).join(" ")
+      : "";
+    return `${reorder ? `<td class="dim">${j.status === "pending" ? j.rn : ""}</td>` : ""}
+      <td>${badge(j.status)}</td>
       <td><a href="/series/${j.series_id}">${j.series_title}</a><br><small class="dim">${j.platform_name}</small></td>
       <td>${title}<br><small class="dim">${name}</small></td>
       <td style="min-width:140px">${prog}</td>
-      <td>${j.status === 'pending' || j.status === 'running'
-        ? `<form class="inline" method="post" action="/jobs/${j.id}/cancel"><button class="small danger">Cancelar</button></form>` : ''}
+      <td class="text-nowrap">${moves}
+        ${j.status === 'pending' || j.status === 'running'
+        ? `<form class="inline" method="post" action="/jobs/${j.id}/cancel"><button class="small danger">✖ Cancelar</button></form>` : ''}
         ${j.status === 'error' || j.status === 'cancelled'
         ? `<form class="inline" method="post" action="/jobs/${j.id}/retry"><button class="small primary">Reintentar</button></form>` : ''}
         <form class="inline" method="post" action="/jobs/${j.id}/delete"><button class="small">Borrar</button></form></td>`;
@@ -36,14 +45,32 @@
       const data = await r.json();
       if (rows) {
         rows.innerHTML = data.jobs.map((j) => `<tr>${fmt(j)}</tr>`).join("") ||
-          `<tr><td colspan="5" class="empty">Cola vacia</td></tr>`;
+          `<tr><td colspan="${reorder ? 6 : 5}" class="empty">Cola vacia</td></tr>`;
       }
       if (summary) {
         const s = data.stats;
         summary.innerHTML =
+          (data.paused ? `<b class="text-warning">⏸ Cola pausada</b> &nbsp; ` : "") +
           `En cola: <b>${s.queued}</b> &nbsp; Descargando: <b>${s.running}</b> &nbsp; Errores: <b>${s.errors}</b>`;
       }
     } catch (e) { /* red caida: reintenta al siguiente ciclo */ }
+  }
+
+  if (reorder) {
+    rows.addEventListener("click", async (ev) => {
+      const btn = ev.target.closest("[data-job-move]");
+      if (!btn) return;
+      ev.preventDefault();
+      btn.disabled = true;
+      const fd = new FormData();
+      fd.append("where", btn.dataset.where);
+      try {
+        await fetch(`/jobs/${btn.dataset.jobMove}/move`, {
+          method: "POST", body: fd, headers: { "X-Requested-With": "fetch" },
+        });
+      } catch (e) { /* se ve en el siguiente refresco */ }
+      tick();
+    });
   }
 
   tick();

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 from datetime import date
 from urllib.parse import quote
 from pathlib import Path
@@ -25,9 +26,9 @@ from . import prime
 from . import novedades as novedades_mod
 from . import router
 from . import db, notify, plugins, scheduler, service
-from .downloader import downloader
+from .downloader import downloader, human_size
 
-APP_VERSION = "2026-12-15.16"
+APP_VERSION = "2026-12-15.17"
 
 # Sirve para saber exactamente qué código corre en el contenedor, sin depender
 # del número de versión (que se olvida de subir).
@@ -43,6 +44,7 @@ FEATURES = [
     "h264_aac",           # yt-dlp prioriza H.264+AAC y convierte si hace falta
     "auto_mode",          # play/pausa/parar de escaneo y auto-descarga en Biblioteca
     "novedades_rapidas",  # Novedades en caché caliente + fuentes en paralelo, gzip
+    "cola_control",       # pausar/reanudar/cancelar/reordenar la cola en /queue
 ]
 
 BASE = Path(__file__).resolve().parent
@@ -240,7 +242,11 @@ async def series_check(sid: int):
 
 
 def _aviso_parado() -> str:
-    return " (Auto parado: no se descarga hasta pulsar Activo o Pausa)" if db.auto_mode() == "stop" else ""
+    if db.auto_mode() == "stop":
+        return " (Auto parado: no se descarga hasta pulsar Activo o Pausa)"
+    if db.queue_paused():
+        return " (Cola pausada: no empieza hasta pulsar Reanudar en Cola)"
+    return ""
 
 
 @app.post("/series/{sid}/download")
@@ -377,7 +383,22 @@ QUEUE_MAX = 200  # filas por estado en /queue y /api/queue
 
 @app.get("/queue", response_class=HTMLResponse)
 async def queue_page(request: Request):
-    return render(request, "queue.html", queue=service.queue(QUEUE_MAX))
+    from .downloader import export_dir
+
+    exp = export_dir()
+    discos = []
+    for etiqueta, ruta in (("Descargas", db.SERIES_DIR), ("Destino final", exp)):
+        if not ruta:
+            continue
+        try:
+            # Un share SMB/NFS colgado no debe bloquear la página.
+            libre = (await asyncio.wait_for(
+                asyncio.to_thread(shutil.disk_usage, str(ruta)), timeout=2)).free
+        except (OSError, asyncio.TimeoutError):
+            libre = None
+        discos.append({"label": etiqueta, "path": str(ruta),
+                       "free": human_size(libre) if libre is not None else "?"})
+    return render(request, "queue.html", queue=service.queue(QUEUE_MAX), discos=discos)
 
 
 @app.get("/api/queue")
@@ -387,7 +408,8 @@ async def api_queue(limit: int = QUEUE_MAX):
     jobs = service.queue(limit)
     if limit < QUEUE_MAX:
         jobs = jobs[:limit]
-    return JSONResponse({"jobs": jobs, "stats": service.stats()})
+    return JSONResponse({"jobs": jobs, "stats": service.stats(),
+                         "paused": db.queue_paused() or db.auto_mode() == "stop"})
 
 
 # Raíces típicas donde se montan shares (Docker, Synology, QNAP, Unraid, macOS).
@@ -456,8 +478,9 @@ def api_browse_dirs(path: str = ""):
 
 @app.post("/jobs/{jid}/cancel")
 async def job_cancel(jid: int):
-    downloader.cancel(jid)
-    return back("/queue", msg="Cancelado")
+    ok = downloader.cancel(jid)
+    return back("/queue", msg="Cancelado (se borran los restos a medias)" if ok else "",
+                err="" if ok else "Ese trabajo ya no está pendiente ni en curso")
 
 
 @app.post("/api/licencia/probar")
@@ -598,6 +621,35 @@ async def job_retry(jid: int):
 async def job_delete(jid: int):
     ok = downloader.delete_job(jid)
     return back("/queue", msg="Trabajo eliminado" if ok else "", err="" if ok else "No se pudo eliminar")
+
+
+@app.post("/jobs/{jid}/move")
+async def job_move(jid: int, request: Request):
+    form = await request.form()
+    ok = downloader.move_job(jid, str(form.get("where") or ""))
+    if request.headers.get("X-Requested-With") == "fetch":
+        return JSONResponse({"ok": ok})
+    return back("/queue", err="" if ok else "Solo se pueden mover trabajos pendientes")
+
+
+@app.post("/queue/pause")
+async def queue_pause():
+    return back("/queue", msg=service.pause_queue())
+
+
+@app.post("/queue/resume")
+async def queue_resume():
+    return back("/queue", msg=service.resume_queue())
+
+
+@app.post("/queue/cancel-pending")
+async def queue_cancel_pending():
+    return back("/queue", msg=service.cancel_queue(running=False))
+
+
+@app.post("/queue/cancel-all")
+async def queue_cancel_all():
+    return back("/queue", msg=service.cancel_queue(running=True))
 
 
 @app.post("/queue/clear-cancelled")

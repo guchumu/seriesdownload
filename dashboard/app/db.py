@@ -74,6 +74,8 @@ DEFAULT_SETTINGS = {
     "auto_mode": "play",
     # auto_download que había antes de pulsar Parar, para restaurarlo con Play.
     "auto_download_prev": "",
+    # Cola pausada (botón en /queue): ningún trabajo pendiente empieza; los en curso terminan.
+    "queue_paused": "0",
     "telegram_token": "",
     "telegram_chat": "",
     # Carpeta (p.ej. montaje SMB/NFS) a la que mover tras descargar. Vacío = no mover.
@@ -112,6 +114,12 @@ def init() -> None:
         if "got" not in cols:
             c.execute("ALTER TABLE episodes ADD COLUMN got INTEGER NOT NULL DEFAULT 0")
             c.execute("UPDATE episodes SET got=1 WHERE status='done'")
+        # Orden de la cola: menor `position` sale antes (reordenable desde /queue).
+        job_cols = {r["name"] for r in c.execute("PRAGMA table_info(jobs)")}
+        if "position" not in job_cols:
+            c.execute("ALTER TABLE jobs ADD COLUMN position INTEGER")
+        c.execute("UPDATE jobs SET position=id WHERE position IS NULL")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_jobs_status_pos ON jobs(status, position)")
         for key, name, plugin, kind in PLATFORMS:
             activo = 1 if key in FOCO_KEYS else 0
             c.execute(
@@ -148,6 +156,15 @@ def auto_mode() -> str:
     row = one("SELECT value FROM settings WHERE key='auto_mode'")
     mode = (row["value"] if row else "play").strip().lower()
     return mode if mode in AUTO_MODES else "play"
+
+
+# Subconsulta para mandar un trabajo al final de la cola.
+NEXT_POSITION = "SELECT COALESCE(MAX(position), 0) + 1 FROM jobs"
+
+
+def queue_paused() -> bool:
+    row = one("SELECT value FROM settings WHERE key='queue_paused'")
+    return bool(row) and row["value"].strip() == "1"
 
 
 def log(message: str, level: str = "info", link: str | None = None) -> None:

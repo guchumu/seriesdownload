@@ -9,21 +9,78 @@
   </div>
 </div>
 
+{% set bloqueada = auto.queue_paused or auto.mode == "stop" %}
+<div class="sd-card mb-3 sd-queue-ctl {{ 'sd-queue-paused' if bloqueada else '' }}">
+  <div class="d-flex flex-wrap align-items-center gap-2" style="justify-content:space-between">
+    <div>
+      <div class="fw-semibold fs-6">
+        Cola:
+        {% if auto.queue_paused %}<span class="sd-badge downloading">pausada</span>
+        {% elif auto.mode == "stop" %}<span class="sd-badge error">parada (Auto parado)</span>
+        {% else %}<span class="sd-badge done">en marcha</span>{% endif %}
+        · <b>{{ auto.pending }}</b> pendiente{{ "s" if auto.pending != 1 }}
+        · <b>{{ auto.running }}</b> en curso
+      </div>
+      <div class="text-secondary small mt-1">
+        {% if bloqueada %}
+          No empieza ninguna descarga nueva{% if auto.running %}; las {{ auto.running }} en curso terminan (o córtalas con «Cancelar todo»){% endif %}.
+        {% else %}
+          Los pendientes se descargan en el orden de la tabla (usa ⤒ ↑ ↓ ⤓ para reordenar).
+        {% endif %}
+      </div>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+      {% if bloqueada %}
+        <form method="post" action="/queue/resume" class="d-inline">
+          <button class="btn btn-success" title="Los pendientes vuelven a descargarse">▶ Reanudar cola</button>
+        </form>
+      {% else %}
+        <form method="post" action="/queue/pause" class="d-inline">
+          <button class="btn btn-warning" title="No empieza nada nuevo y pone Auto en Pausa; las en curso terminan">⏸ Pausar cola</button>
+        </form>
+      {% endif %}
+      <form method="post" action="/queue/cancel-pending" class="d-inline"
+            onsubmit="return confirm('¿Cancelar los {{ auto.pending }} pendientes? Las descargas en curso siguen.')">
+        <button class="btn btn-outline-danger" {{ 'disabled' if not auto.pending }}
+                title="Cancela todo lo que espera; lo que se está descargando sigue">✖ Cancelar pendientes</button>
+      </form>
+      <form method="post" action="/queue/cancel-all" class="d-inline"
+            onsubmit="return confirm('¿Cancelar TODO: {{ auto.pending }} pendientes y {{ auto.running }} en curso? Se borran los ficheros a medias.')">
+        <button class="btn btn-danger" {{ 'disabled' if not (auto.pending or auto.running) }}
+                title="Cancela los pendientes y corta las descargas en curso">⏹ Cancelar todo</button>
+      </form>
+    </div>
+  </div>
+  <div class="text-secondary small mt-2">
+    Auto: <b>{{ auto.label }}</b> (<a href="/library">Biblioteca</a>).
+    Pausar cola también pone Auto en Pausa para no encolar más; Auto ▶ Activo reanuda la cola.
+    Las descargas se guardan en
+    {% for d in discos %}<code>{{ d.path }}</code> ({{ d.label|lower }}, libres <b>{{ d.free }}</b>){% if not loop.last %} y al terminar se mueven a {% endif %}{% endfor %}.
+    Para no rellenar el disco: pausa Auto o la serie. Al cancelar se borran solo los restos a medias, nunca capítulos terminados.
+  </div>
+</div>
+
 <div id="queue-summary" class="dim" style="margin-bottom:.6rem"></div>
 
 <div class="card">
   <table>
-    <thead><tr><th>Estado</th><th>Serie</th><th>Capítulo</th><th>Progreso</th><th></th></tr></thead>
-    <tbody id="jobs-body">
+    <thead><tr><th>#</th><th>Estado</th><th>Serie</th><th>Capítulo</th><th>Progreso</th><th></th></tr></thead>
+    <tbody id="jobs-body" data-reorder="1">
       {% for j in queue %}
         <tr>
+          <td class="dim">{{ j.rn if j.status == 'pending' else '' }}</td>
           <td><span class="badge {{ j.status }}">{{ j.status }}</span></td>
           <td><a href="/series/{{ j.series_id }}">{{ j.series_title }}</a><br><small class="dim">{{ j.platform_name }}</small></td>
           <td>T{{ "%02d"|format(j.season) }}E{{ "%02d"|format(j.number) }}<br><small class="dim">{{ j.episode_title }}</small></td>
           <td>{% if j.status == 'running' %}{{ "%.1f"|format(j.progress) }}%{% elif j.status == 'error' %}<small class="dim">{{ (j.error or "")[:120] }}</small>{% endif %}</td>
-          <td>
+          <td class="text-nowrap">
+            {% if j.status == 'pending' %}
+              {% for w, icon, t in [("top", "⤒", "Primero"), ("up", "↑", "Subir"), ("down", "↓", "Bajar"), ("bottom", "⤓", "Último")] %}
+                <form class="inline" method="post" action="/jobs/{{ j.id }}/move"><input type="hidden" name="where" value="{{ w }}"><button class="small" title="{{ t }}">{{ icon }}</button></form>
+              {% endfor %}
+            {% endif %}
             {% if j.status in ['pending', 'running'] %}
-              <form class="inline" method="post" action="/jobs/{{ j.id }}/cancel"><button class="small danger">Cancelar</button></form>
+              <form class="inline" method="post" action="/jobs/{{ j.id }}/cancel"><button class="small danger">✖ Cancelar</button></form>
             {% endif %}
             {% if j.status in ['error', 'cancelled'] %}
               <form class="inline" method="post" action="/jobs/{{ j.id }}/retry"><button class="small primary">Reintentar</button></form>

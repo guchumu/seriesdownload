@@ -23,7 +23,7 @@
         <li class="nav-item"><a class="nav-link {{ 'active' if path.startswith('/novedades') else '' }}" href="/novedades">Novedades</a></li>
         <li class="nav-item"><a class="nav-link {{ 'active' if path.startswith('/add') or path.startswith('/search') else '' }}" href="/add">Añadir</a></li>
         <li class="nav-item"><a class="nav-link {{ 'active' if path.startswith('/pendientes') else '' }}" href="/pendientes">Pendientes</a></li>
-        <li class="nav-item"><a class="nav-link {{ 'active' if path.startswith('/queue') else '' }}" href="/queue">Cola</a></li>
+        <li class="nav-item"><a class="nav-link {{ 'active' if path.startswith('/queue') else '' }}" href="/queue">Cola{% if auto.queue_paused %} <span class="text-warning" title="Cola pausada">⏸</span>{% endif %}</a></li>
         <li class="nav-item"><a class="nav-link {{ 'active' if path.startswith('/settings') else '' }}" href="/settings">Ajustes</a></li>
         <li class="nav-item dropdown">
           <a class="nav-link dropdown-toggle" href="#" role="button" data-bs-toggle="dropdown">Más</a>

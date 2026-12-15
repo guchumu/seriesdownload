@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from . import db, notify, plugins
-from .downloader import downloader
+from .downloader import downloader, human_size
 
 
 def get_series(series_id: int) -> dict | None:
@@ -72,9 +72,11 @@ def enqueue_episode(episode_id: int) -> bool:
     if ep["season"] < int(series["season_from"] or 1):
         return False
     db.x(
-        "INSERT INTO jobs(episode_id,status,progress,created_at) VALUES (?, 'pending', 0, ?)"
+        "INSERT INTO jobs(episode_id,status,progress,created_at,position)"
+        f" VALUES (?, 'pending', 0, ?, ({db.NEXT_POSITION}))"
         " ON CONFLICT(episode_id) DO UPDATE SET status='pending', progress=0, error=NULL,"
-        " started_at=NULL, finished_at=NULL",
+        " started_at=NULL, finished_at=NULL,"
+        " position=CASE WHEN jobs.status='pending' THEN jobs.position ELSE excluded.position END",
         (episode_id, db.now()),
     )
     job = db.one("SELECT id FROM jobs WHERE episode_id=?", (episode_id,))
@@ -262,7 +264,49 @@ def auto_status() -> dict:
         "auto_download": st.get("auto_download", "0") == "1",
         "pending": counts.get("pending") or 0,
         "running": counts.get("running") or 0,
+        "queue_paused": db.queue_paused(),
     }
+
+
+def pause_queue() -> str:
+    """Pausa la cola (no empieza nada) y el Auto (no encola nada nuevo)."""
+    db.set_setting("queue_paused", "1")
+    extra = ""
+    if db.auto_mode() == "play":
+        db.set_setting("auto_mode", "pause")
+        extra = " Auto pasa a Pausa: no se escanea ni encola nada nuevo."
+    resumen = "Cola pausada: no empieza ninguna descarga nueva; las en curso terminan." + extra
+    db.log(resumen, "warn")
+    return resumen
+
+
+def resume_queue() -> str:
+    db.set_setting("queue_paused", "0")
+    extra = ""
+    if db.auto_mode() == "stop":
+        # Parar bloquea la cola: se pasa a Pausa para que lo encolado descargue.
+        db.set_setting("auto_mode", "pause")
+        extra = " Auto pasa de Parado a Pausa (no encola solo)."
+    elif db.auto_mode() == "pause":
+        extra = " Auto sigue en Pausa: no se encola nada nuevo solo (actívalo en Biblioteca)."
+    resumen = "Cola reanudada: los pendientes empiezan a descargar." + extra
+    db.log(resumen, "info")
+    return resumen
+
+
+def cancel_queue(running: bool) -> str:
+    pend, run, freed = downloader.cancel_all(
+        running=running, reason="Cancelado desde la cola")
+    resumen = f"{pend} pendiente(s) cancelados"
+    if running:
+        resumen += f" y {run} en curso cortados"
+    if freed:
+        resumen += f"; liberados {human_size(freed)} de descargas a medias"
+    resumen += "."
+    if db.auto_mode() == "play" and db.settings().get("auto_download", "0") == "1":
+        resumen += " Ojo: Auto sigue activo y el próximo escaneo puede encolar más (usa Pausar cola)."
+    db.log(resumen, "warn")
+    return resumen
 
 
 def set_auto_mode(mode: str) -> str:
@@ -276,7 +320,7 @@ def set_auto_mode(mode: str) -> str:
             db.set_setting("auto_download_prev", st.get("auto_download", "0"))
         db.set_setting("auto_download", "0")
         db.set_setting("auto_mode", "stop")
-        pend, run = downloader.cancel_all(running=True)
+        pend, run, _freed = downloader.cancel_all(running=True)
         resumen = (f"Auto parado: {pend} pendiente(s) y {run} en curso cancelados; "
                    f"descarga automática desactivada.")
         db.log(resumen, "warn")
@@ -288,7 +332,11 @@ def set_auto_mode(mode: str) -> str:
     db.set_setting("auto_mode", mode)
     if mode == "pause":
         resumen = "Auto pausado: sin escaneos ni encolados automáticos; la cola actual termina."
+        if db.queue_paused():
+            resumen = "Auto pausado: sin escaneos ni encolados automáticos; la cola sigue pausada."
     else:
+        # Activo = todo en marcha: también la cola.
+        db.set_setting("queue_paused", "0")
         auto = db.settings().get("auto_download", "0") == "1"
         resumen = ("Auto activo: escaneo programado " +
                    ("y descarga automática de capítulos nuevos." if auto
@@ -336,12 +384,12 @@ def queue(per_status: int = -1) -> list[dict]:
         " substr(coalesce(j.error,''),1,300) AS error, j.created_at, j.started_at, j.finished_at,"
         " e.season, e.number, e.title AS episode_title, s.title AS series_title,"
         " s.id AS series_id, p.name AS platform_name,"
-        " ROW_NUMBER() OVER (PARTITION BY j.status ORDER BY j.id) AS rn"
+        " ROW_NUMBER() OVER (PARTITION BY j.status ORDER BY j.position, j.id) AS rn"
         " FROM jobs j JOIN episodes e ON e.id=j.episode_id JOIN series s ON s.id=e.series_id"
         " JOIN platforms p ON p.key=s.platform_key"
         " WHERE j.status IN ('pending','running','error'))"
         " WHERE ? < 0 OR rn <= ?"
-        " ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, id",
+        " ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, rn",
         (per_status, per_status),
     )
 

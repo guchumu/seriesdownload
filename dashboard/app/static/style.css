@@ -403,6 +403,8 @@ details.sd-season .sd-table { min-width: 600px; }
 }
 
 .sd-serie-auto { white-space: nowrap; font-weight: 600; }
+.sd-queue-ctl { border-left: 3px solid var(--sd-ok); }
+.sd-queue-ctl.sd-queue-paused { border-left-color: var(--sd-warn); }
 tr.sd-row-paused td:not(:nth-last-child(2)) { opacity: .6; }
 
 .alert { font-size: .86rem; }

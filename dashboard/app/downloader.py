@@ -66,6 +66,64 @@ def _unlink(path: Path) -> None:
         pass
 
 
+# Restos de una descarga sin terminar, relativos al nombre base del capítulo:
+# .part/.ytdl de yt-dlp, pistas sin unir (.f137.mp4), temporales de mezcla,
+# conversión y DRM. El fichero final `<base>.<ext>` nunca encaja.
+_PARTIAL_RE = re.compile(
+    r"\.part(-Frag\d+)?$|\.part\.|\.ytdl$|^\.temp\.\w+$|\.h264aac\.mp4$|^\.(enc|dec)\d+\.mp4$"
+    r"|^\.f[\w-]+\.(mp4|m4a|m4v|webm|mkv|ts|mp3|aac|opus)$",
+    re.I,
+)
+
+
+def human_size(n: float) -> str:
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024:
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+    return f"{n:.1f} TB"
+
+
+def remove_partials(targets: list[tuple[Path, str]]) -> int:
+    """Borra los restos sin terminar de cada (carpeta, base). Devuelve bytes liberados."""
+    by_dir: dict[Path, set[str]] = {}
+    for outdir, base in targets:
+        by_dir.setdefault(outdir, set()).add(base)
+    freed = 0
+    for outdir, bases in by_dir.items():
+        try:
+            entries = [p for p in outdir.iterdir() if p.is_file()]
+        except OSError:
+            continue
+        for p in entries:
+            for base in bases:
+                if not p.name.startswith(base + "."):
+                    continue
+                if not _PARTIAL_RE.search(p.name[len(base):]):
+                    continue
+                try:
+                    size = p.stat().st_size
+                    p.unlink()
+                    freed += size
+                except OSError:
+                    pass
+                break
+    return freed
+
+
+def _partial_targets(episode_ids: list[int]) -> list[tuple[Path, str]]:
+    out = []
+    for ep_id in episode_ids:
+        row = db.one(
+            "SELECT e.season, e.number, e.title, e.status, s.title AS series_title"
+            " FROM episodes e JOIN series s ON s.id=e.series_id WHERE e.id=?", (ep_id,))
+        if not row or row["status"] == "done":
+            continue
+        outdir, base, _ = episode_paths({"title": row["series_title"]}, row)
+        out.append((outdir, base))
+    return out
+
+
 def _replace(src: Path, dst: Path) -> None:
     try:
         if dst.exists():
@@ -295,12 +353,13 @@ class Downloader:
                 self._fail(job["id"], job["episode_id"], f"Error interno · {detalle}")
 
     def _claim(self) -> dict | None:
-        if db.auto_mode() == "stop":
+        if db.auto_mode() == "stop" or db.queue_paused():
             return None
         with db.conn() as c:
             c.execute("BEGIN IMMEDIATE")
             row = c.execute(
-                "SELECT id, episode_id FROM jobs WHERE status='pending' ORDER BY id LIMIT 1"
+                "SELECT id, episode_id FROM jobs WHERE status='pending'"
+                " ORDER BY position, id LIMIT 1"
             ).fetchone()
             if not row:
                 c.commit()
@@ -387,9 +446,7 @@ class Downloader:
         self.procs.pop(job_id, None)
 
         if job_id in self.cancelled:
-            self.cancelled.discard(job_id)
-            self._set(job_id, "cancelled", error="Cancelado por el usuario")
-            db.x("UPDATE episodes SET status='new', updated_at=? WHERE id=?", (db.now(), ep_id))
+            self._finish_cancel(job_id, ep_id)
             return
 
         final = self._find_output(outdir, base)
@@ -1377,6 +1434,9 @@ class Downloader:
         db.x("UPDATE episodes SET status='new', updated_at=? WHERE id=?", (db.now(), ep_id))
         for path in paths:
             _unlink(path)
+        freed = remove_partials(_partial_targets([ep_id]))
+        if freed:
+            db.log(f"Cancelado: borrados {human_size(freed)} de descarga a medias", "info")
 
     # ------------------------------------------------------------------
     def _parse_progress(self, job_id: int, line: str) -> None:
@@ -1459,18 +1519,22 @@ class Downloader:
             if proc:
                 proc.terminate()
             return True
+        if job["status"] != "pending":
+            return False
         self._set(job_id, "cancelled", error="Cancelado por el usuario")
         db.x("UPDATE episodes SET status='new', updated_at=? WHERE id=? AND status!='done'",
              (db.now(), job["episode_id"]))
+        remove_partials(_partial_targets([job["episode_id"]]))
         return True
 
     def retry_job(self, job_id: int) -> bool:
-        """Devuelve un trabajo en error/cancelado a la cola."""
+        """Devuelve un trabajo en error/cancelado a la cola (al final)."""
         job = db.one("SELECT * FROM jobs WHERE id=?", (job_id,))
         if not job or job["status"] not in ("error", "cancelled"):
             return False
         db.x("UPDATE jobs SET status='pending', progress=0, error=NULL, log=NULL,"
-             " started_at=NULL, finished_at=NULL, speed=NULL, eta=NULL WHERE id=?", (job_id,))
+             " started_at=NULL, finished_at=NULL, speed=NULL, eta=NULL,"
+             f" position=({db.NEXT_POSITION}) WHERE id=?", (job_id,))
         db.x("UPDATE episodes SET status='queued', updated_at=? WHERE id=?",
              (db.now(), job["episode_id"]))
         self.cancelled.discard(job_id)
@@ -1488,23 +1552,50 @@ class Downloader:
              (db.now(), job["episode_id"]))
         return True
 
-    def cancel_all(self, running: bool = True) -> tuple[int, int]:
-        """Cancela los pendientes (y, si se pide, los que están en curso)."""
+    def cancel_all(self, running: bool = True,
+                   reason: str = "Parado desde Biblioteca") -> tuple[int, int, int]:
+        """Cancela los pendientes (y, si se pide, los que están en curso).
+
+        Devuelve (pendientes, en curso, bytes liberados de restos de los pendientes);
+        los en curso borran sus restos al cortarse el proceso.
+        """
         with db.conn() as c:
             c.execute("BEGIN IMMEDIATE")
             pend = [r["episode_id"] for r in c.execute(
                 "SELECT episode_id FROM jobs WHERE status='pending'").fetchall()]
-            c.execute("UPDATE jobs SET status='cancelled', error='Parado desde Biblioteca',"
-                      " finished_at=? WHERE status='pending'", (db.now(),))
+            c.execute("UPDATE jobs SET status='cancelled', error=?,"
+                      " finished_at=? WHERE status='pending'", (reason, db.now()))
             for ep_id in pend:
                 c.execute("UPDATE episodes SET status='new', updated_at=? WHERE id=?"
                           " AND status!='done'", (db.now(), ep_id))
             c.commit()
+        freed = remove_partials(_partial_targets(pend))
         n_running = 0
         if running:
             for row in db.q("SELECT id FROM jobs WHERE status='running'"):
                 n_running += 1 if self.cancel(row["id"]) else 0
-        return len(pend), n_running
+        return len(pend), n_running, freed
+
+    def move_job(self, job_id: int, where: str) -> bool:
+        """Mueve un pendiente: top | up | down | bottom. Renumera solo los pendientes."""
+        with db.conn() as c:
+            c.execute("BEGIN IMMEDIATE")
+            rows = c.execute("SELECT id, position FROM jobs WHERE status='pending'"
+                             " ORDER BY position, id").fetchall()
+            ids = [r["id"] for r in rows]
+            if job_id not in ids or where not in ("top", "up", "down", "bottom"):
+                c.commit()
+                return False
+            i = ids.index(job_id)
+            ids.pop(i)
+            j = {"top": 0, "up": max(0, i - 1), "down": min(len(ids), i + 1),
+                 "bottom": len(ids)}[where]
+            ids.insert(j, job_id)
+            start = min((r["position"] for r in rows if r["position"] is not None), default=1)
+            c.executemany("UPDATE jobs SET position=? WHERE id=?",
+                          [(start + k, jid) for k, jid in enumerate(ids)])
+            c.commit()
+        return True
 
     def clear_cancelled(self) -> int:
         rows = db.q("SELECT id FROM jobs WHERE status='cancelled'")
@@ -1515,7 +1606,8 @@ class Downloader:
     def requeue_errors(self) -> int:
         rows = db.q("SELECT id, episode_id FROM jobs WHERE status='error'")
         for r in rows:
-            db.x("UPDATE jobs SET status='pending', error=NULL, progress=0 WHERE id=?", (r["id"],))
+            db.x("UPDATE jobs SET status='pending', error=NULL, progress=0,"
+                 f" position=({db.NEXT_POSITION}) WHERE id=?", (r["id"],))
             db.x("UPDATE episodes SET status='queued' WHERE id=?", (r["episode_id"],))
         return len(rows)
 

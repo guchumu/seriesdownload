@@ -5,14 +5,17 @@
     <div>
       <div class="fw-semibold">
         Auto: <span class="sd-badge {{ badge }}">{{ auto.label }}</span>
-        · cola: <b>{{ auto.pending }}</b> pendiente{{ "s" if auto.pending != 1 }}{% if auto.running %}, <b>{{ auto.running }}</b> en curso{% endif %}
+        · <a href="/queue">cola</a>: <b>{{ auto.pending }}</b> pendiente{{ "s" if auto.pending != 1 }}{% if auto.running %}, <b>{{ auto.running }}</b> en curso{% endif %}
+        {% if auto.queue_paused %}<span class="sd-badge downloading">cola pausada</span>{% endif %}
       </div>
       <div class="text-secondary small mt-1">
         {% if auto.mode == "play" %}
           Escaneo programado: <b>{{ next_run or "sin programar" }}</b> ·
           descarga automática de nuevos: <b>{{ "sí" if auto.auto_download else "no" }}</b>
         {% elif auto.mode == "pause" %}
-          Sin escaneos programados ni encolado automático. Lo que ya está en la cola termina.
+          Sin escaneos programados ni encolado automático.
+          {% if auto.queue_paused %}La cola está pausada: no empieza nada (<a href="/queue">Reanudar en Cola</a>).
+          {% else %}Lo que ya está en la cola termina (<a href="/queue">pausar o cancelar en Cola</a>).{% endif %}
         {% else %}
           Nada se descarga: cola vaciada y descarga automática desactivada.
           {% if auto.pending %}Los {{ auto.pending }} pendientes esperan hasta Play o Pausa.{% endif %}
@@ -23,7 +26,7 @@
       <form method="post" action="/library/auto/play" class="d-inline">
         <input type="hidden" name="next" value="{{ next_back }}">
         <button class="btn btn-sm {{ 'btn-success' if auto.mode == 'play' else 'btn-outline-secondary' }}"
-                title="Escaneo programado + descarga automática (según Ajustes)">▶ Activo</button>
+                title="Escaneo programado + descarga automática (según Ajustes); reanuda la cola">▶ Activo</button>
       </form>
       <form method="post" action="/library/auto/pause" class="d-inline">
         <input type="hidden" name="next" value="{{ next_back }}">

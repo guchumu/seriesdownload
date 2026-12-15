@@ -55,7 +55,8 @@ CREATE TABLE IF NOT EXISTS jobs (
   log         TEXT,
   created_at  TEXT NOT NULL,
   started_at  TEXT,
-  finished_at TEXT
+  finished_at TEXT,
+  position    INTEGER                            -- orden en la cola (menor = antes)
 );
 
 CREATE TABLE IF NOT EXISTS settings (
