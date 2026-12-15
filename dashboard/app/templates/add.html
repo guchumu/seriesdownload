@@ -1,40 +1,45 @@
 {% extends "base.html" %}
 {% block title %}Añadir serie · SerieDash{% endblock %}
 {% block content %}
-<h1>Añadir serie</h1>
+<h1 class="h4 mb-3">Añadir serie</h1>
 
-<div class="card" style="margin-bottom:1rem">
-  <h2>Pega el enlace y listo</h2>
-  <form method="post" action="/add/auto" class="row">
-    <input type="text" name="url" style="flex:1;min-width:260px"
-           placeholder="https://www.atresplayer.com/… · https://www.rtve.es/play/… · https://www.mitele.es/…"
-           value="{{ prefill or '' }}">
-    <button class="primary">Detectar y añadir</button>
+<div class="sd-card mb-3">
+  <div class="sd-card-title">Pega el enlace</div>
+  <form method="post" action="/add/auto" class="row g-2 align-items-center">
+    <div class="col-12 col-md">
+      <input class="form-control form-control-sm" type="text" name="url"
+             placeholder="https://www.atresplayer.com/… · https://www.rtve.es/play/… · https://www.mitele.es/…"
+             value="{{ prefill or '' }}">
+    </div>
+    <div class="col-auto">
+      <button class="btn btn-sm btn-primary">Detectar y añadir</button>
+    </div>
   </form>
-  <p class="hint">Foco del panel: <b>Atresplayer</b> (Antena 3, laSexta…), <b>RTVE Play</b> y <b>Mitele</b> (Telecinco, Cuatro…). El dominio decide la plataforma.</p>
+  <p class="hint mb-0 mt-2">Foco: Atresplayer (A3, laSexta…), RTVE Play y Mitele (Telecinco, Cuatro…).</p>
 </div>
 
-<div class="card">
-  <h2>Por URL de la plataforma</h2>
-  <form method="post" action="/add">
-    <div class="field">
-      <label>Plataforma</label>
-      <select name="platform">
+<div class="sd-card">
+  <div class="sd-card-title">Por plataforma</div>
+  <form method="post" action="/add" class="row g-2">
+    <div class="col-12 col-md-4">
+      <label class="form-label">Plataforma</label>
+      <select class="form-select form-select-sm" name="platform">
         {% for p in platforms if p.kind == 'download' and p.enabled %}
           <option value="{{ p.key }}" {{ "selected" if p.key == prefill_platform else "" }}>{{ p.name }}</option>
         {% endfor %}
       </select>
     </div>
-    <div class="field">
-      <label>URL de la serie, temporada o capítulo</label>
-      <input type="text" name="url" value="{{ prefill or '' }}" placeholder="https://www.atresplayer.com/... o https://www.rtve.es/play/videos/...">
+    <div class="col-12 col-md-8">
+      <label class="form-label">URL de la serie / temporada / capítulo</label>
+      <input class="form-control form-control-sm" type="text" name="url" value="{{ prefill or '' }}"
+             placeholder="https://www.atresplayer.com/...">
     </div>
-    <button class="primary">Añadir y escanear capítulos</button>
+    <div class="col-12">
+      <button class="btn btn-sm btn-primary">Añadir y escanear</button>
+    </div>
   </form>
-
-  <p class="hint" style="margin-top:.8rem">
-    Atresplayer necesita cookies para descargar: expórtalas a <code>/data/cookies/atresplayer.txt</code>
-    (o súbelas en <a href="/settings">Ajustes</a>). RTVE y Mitele suelen ir con yt-dlp; si fallan, revisa que el enlace sea la ficha del programa.
+  <p class="hint mb-0 mt-2">
+    Atresplayer necesita cookies en <code>/data/cookies/</code> (o en <a href="/settings">Ajustes</a>).
   </p>
 </div>
 {% endblock %}

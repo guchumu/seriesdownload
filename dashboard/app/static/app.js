@@ -2,11 +2,11 @@
   const rows = document.getElementById("jobs-body");
   const summary = document.getElementById("queue-summary");
 
-  const badge = (s) => `<span class="badge ${s}">${s}</span>`;
+  const badge = (s) => `<span class="sd-badge ${s}">${s}</span>`;
 
   function bar(p) {
     const v = Math.max(0, Math.min(100, Number(p) || 0));
-    return `<div class="bar"><span style="width:${v}%"></span></div>`;
+    return `<div class="progress"><span style="width:${v}%"></span></div>`;
   }
 
   function fmt(j) {

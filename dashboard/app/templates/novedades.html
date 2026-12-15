@@ -1,32 +1,31 @@
 {% extends "base.html" %}
 {% block title %}Novedades · SerieDash{% endblock %}
 {% block content %}
-<div class="row" style="justify-content:space-between;align-items:flex-start;gap:.8rem">
-  <h1>Novedades</h1>
-  <form method="get" action="/novedades" class="row" style="flex-wrap:wrap">
-    <select name="dias" style="width:auto">
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+  <h1 class="h4 mb-0">Novedades</h1>
+  <form method="get" action="/novedades" class="d-flex flex-wrap gap-1 align-items-center">
+    <select class="form-select form-select-sm w-auto" name="dias">
       {% for d in [1, 3, 7] %}
         <option value="{{ d }}" {{ "selected" if dias == d else "" }}>±{{ d }} días</option>
       {% endfor %}
     </select>
-    <select name="plataforma" style="width:auto">
-      <option value="">Todas las plataformas</option>
+    <select class="form-select form-select-sm w-auto" name="plataforma">
+      <option value="">Plataformas</option>
       {% for clave, nombre in nombres.items() %}
         <option value="{{ clave }}" {{ "selected" if plataforma == clave else "" }}>{{ nombre }}</option>
       {% endfor %}
     </select>
-    <select name="canal" style="width:auto">
-      <option value="">Todos los canales</option>
+    <select class="form-select form-select-sm w-auto" name="canal">
+      <option value="">Canales</option>
       {% for c in canales %}
         <option value="{{ c }}" {{ "selected" if canal == c else "" }}>{{ c }}</option>
       {% endfor %}
     </select>
-    <button class="primary small">Filtrar</button>
+    <button class="btn btn-sm btn-primary">Filtrar</button>
   </form>
 </div>
 
-<p class="hint">Atresplayer U7D (Antena 3, <b>laSexta</b>, Neox…), RTVE y parrilla TVmaze ES.
-  Un programa = una tarjeta al día (se agrupan reemisiones).</p>
+<p class="hint mb-3">Atresplayer U7D, RTVE y parrilla TVmaze ES. Un programa = una tarjeta al día.</p>
 
 {% if items %}
 <div class="novedades">
@@ -48,15 +47,15 @@
           {% endif %}
         </div>
         <div class="nov-ep">{{ n.capitulo }}</div>
-        <div class="row" style="gap:.35rem;margin-top:.3rem">
-          <span class="pill">{{ n.canal or nombres.get(n.plataforma, n.plataforma) }}</span>
-          <span class="pill">{{ n.fecha }}</span>
-          {% if n.estreno %}<span class="badge queued">próximo</span>{% endif %}
-          {% if n.en_biblioteca %}<span class="badge done">en tu biblioteca</span>{% endif %}
+        <div class="d-flex flex-wrap gap-1 align-items-center mt-1">
+          <span class="sd-pill">{{ n.canal or nombres.get(n.plataforma, n.plataforma) }}</span>
+          <span class="sd-pill">{{ n.fecha }}</span>
+          {% if n.estreno %}<span class="sd-badge queued">próximo</span>{% endif %}
+          {% if n.en_biblioteca %}<span class="sd-badge done">biblioteca</span>{% endif %}
           {% if n.url and not n.en_biblioteca and n.plataforma in ['atresplayer','rtve','mitele'] %}
-            <a class="btn small" href="/add?platform={{ n.plataforma }}&prefill={{ n.url|urlencode }}">Añadir serie</a>
+            <a class="btn btn-sm btn-outline-secondary py-0" href="/add?platform={{ n.plataforma }}&prefill={{ n.url|urlencode }}">Añadir</a>
           {% elif n.url %}
-            <a class="btn small" href="{{ n.url }}" target="_blank" rel="noopener">Abrir</a>
+            <a class="btn btn-sm btn-outline-secondary py-0" href="{{ n.url }}" target="_blank" rel="noopener">Abrir</a>
           {% endif %}
         </div>
       </div>
@@ -64,32 +63,34 @@
   {% endfor %}
 </div>
 {% else %}
-<div class="empty">Sin novedades en ese rango. Prueba a ampliar los días o elige otro canal.</div>
+<div class="empty">Sin novedades en ese rango.</div>
 {% endif %}
 
-<h2 style="margin-top:1.6rem">Emitidos en tu biblioteca (30 días)</h2>
+<h2 class="h5 mt-4 mb-2">Emitidos en tu biblioteca (30 días)</h2>
 {% if recientes %}
-<table>
-  <thead><tr><th style="width:52px"></th><th>Serie</th><th>Capítulo</th><th>Plataforma</th><th>Emisión</th><th></th></tr></thead>
-  <tbody>
-  {% for e in recientes %}
-    <tr>
-      <td>{% if e.poster %}<img class="thumb" src="{{ e.poster }}" alt="" loading="lazy">{% endif %}</td>
-      <td><a href="/series/{{ e.serie_id }}">{{ e.serie }}</a></td>
-      <td>T{{ "%02d"|format(e.season) }}E{{ "%02d"|format(e.number) }} · {{ e.title }}</td>
-      <td><span class="pill">{{ e.plataforma }}</span></td>
-      <td>{{ e.air_date }}</td>
-      <td>
-        {% if e.status != 'done' %}
-        <form class="inline" method="post" action="/episodes/{{ e.id }}/download">
-          <button class="small primary">Descargar</button>
-        </form>
-        {% else %}<span class="badge done">hecho</span>{% endif %}
-      </td>
-    </tr>
-  {% endfor %}
-  </tbody>
-</table>
+<div class="table-responsive sd-card p-0 overflow-hidden">
+  <table class="table table-sm table-hover sd-table mb-0">
+    <thead><tr><th style="width:3rem"></th><th>Serie</th><th>Capítulo</th><th>Plataforma</th><th>Emisión</th><th></th></tr></thead>
+    <tbody>
+    {% for e in recientes %}
+      <tr>
+        <td>{% if e.poster %}<img class="thumb" src="{{ e.poster }}" alt="" loading="lazy">{% endif %}</td>
+        <td><a href="/series/{{ e.serie_id }}">{{ e.serie }}</a></td>
+        <td class="small">S{{ "%02d"|format(e.season) }}E{{ "%02d"|format(e.number) }} · {{ e.title }}</td>
+        <td><span class="sd-pill">{{ e.plataforma }}</span></td>
+        <td class="small text-secondary">{{ e.air_date }}</td>
+        <td class="text-end">
+          {% if e.status != 'done' %}
+          <form class="d-inline" method="post" action="/episodes/{{ e.id }}/download">
+            <button class="btn btn-sm btn-primary py-0">Descargar</button>
+          </form>
+          {% else %}<span class="sd-badge done">hecho</span>{% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
 {% else %}
 <div class="empty">Nada emitido en los últimos 30 días según tu biblioteca.</div>
 {% endif %}

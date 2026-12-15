@@ -8,27 +8,41 @@
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-<header class="sd-nav">
-  <div class="sd-brand"><span class="dot"></span>SerieDash</div>
-  <nav>
-    <a href="/" class="{{ 'active' if request.url.path == '/' else '' }}">Panel</a>
-    <a href="/library" class="{{ 'active' if request.url.path.startswith('/library') or request.url.path.startswith('/series') else '' }}">Biblioteca</a>
-    <a href="/novedades" class="{{ 'active' if request.url.path.startswith('/novedades') else '' }}">Novedades</a>
-    <a href="/add" class="{{ 'active' if request.url.path.startswith('/add') or request.url.path.startswith('/search') else '' }}">Añadir</a>
-    <a href="/pendientes" class="{{ 'active' if request.url.path.startswith('/pendientes') else '' }}">Pendientes</a>
-    <a href="/queue" class="{{ 'active' if request.url.path.startswith('/queue') else '' }}">Cola</a>
-    <a href="/settings" class="{{ 'active' if request.url.path.startswith('/settings') else '' }}">Ajustes</a>
-    <a href="/lab" class="{{ 'active' if request.url.path.startswith('/lab') else '' }}">Lab</a>
-    <a href="/debug" class="{{ 'active' if request.url.path.startswith('/debug') else '' }}">Debug</a>
-  </nav>
-  <span class="pill">{{ stats.series or 0 }} series · {{ stats.pending or 0 }} pendientes</span>
-</header>
+<nav class="navbar navbar-expand-lg sd-navbar sticky-top">
+  <div class="container-xxl">
+    <a class="navbar-brand sd-brand" href="/"><span class="dot"></span>SerieDash</a>
+    <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#sdNav"
+            aria-controls="sdNav" aria-expanded="false" aria-label="Menú">
+      <span class="navbar-toggler-icon"></span>
+    </button>
+    <div class="collapse navbar-collapse" id="sdNav">
+      <ul class="navbar-nav me-auto mb-2 mb-lg-0">
+        {% set path = request.url.path %}
+        <li class="nav-item"><a class="nav-link {{ 'active' if path == '/' else '' }}" href="/">Panel</a></li>
+        <li class="nav-item"><a class="nav-link {{ 'active' if path.startswith('/library') or path.startswith('/series') else '' }}" href="/library">Biblioteca</a></li>
+        <li class="nav-item"><a class="nav-link {{ 'active' if path.startswith('/novedades') else '' }}" href="/novedades">Novedades</a></li>
+        <li class="nav-item"><a class="nav-link {{ 'active' if path.startswith('/add') or path.startswith('/search') else '' }}" href="/add">Añadir</a></li>
+        <li class="nav-item"><a class="nav-link {{ 'active' if path.startswith('/pendientes') else '' }}" href="/pendientes">Pendientes</a></li>
+        <li class="nav-item"><a class="nav-link {{ 'active' if path.startswith('/queue') else '' }}" href="/queue">Cola</a></li>
+        <li class="nav-item"><a class="nav-link {{ 'active' if path.startswith('/settings') else '' }}" href="/settings">Ajustes</a></li>
+        <li class="nav-item dropdown">
+          <a class="nav-link dropdown-toggle" href="#" role="button" data-bs-toggle="dropdown">Más</a>
+          <ul class="dropdown-menu dropdown-menu-dark">
+            <li><a class="dropdown-item" href="/lab">Lab</a></li>
+            <li><a class="dropdown-item" href="/debug">Debug</a></li>
+          </ul>
+        </li>
+      </ul>
+      <span class="navbar-text sd-nav-stats">{{ stats.series or 0 }} series · {{ stats.pending or 0 }} pend.</span>
+    </div>
+  </div>
+</nav>
 
-<main class="sd-main">
-  {% if msg %}<div class="flash ok">{{ msg }}</div>{% endif %}
-  {% if err %}<div class="flash err">{{ err }}</div>{% endif %}
+<main class="container-xxl sd-main py-3">
+  {% if msg %}<div class="alert alert-success py-2 px-3 mb-3" role="alert">{{ msg }}</div>{% endif %}
+  {% if err %}<div class="alert alert-danger py-2 px-3 mb-3" role="alert">{{ err }}</div>{% endif %}
   {% block content %}{% endblock %}
-  <footer class="sd-foot">SerieDash · versión {{ app_version }}</footer>
+  <footer class="sd-foot">SerieDash · {{ app_version }}</footer>
 </main>
 
 <script src="/static/vendor/bootstrap.bundle.min.js"></script>

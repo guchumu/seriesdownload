@@ -1,9 +1,9 @@
 {% extends "base.html" %}
 {% block title %}Cola · SerieDash{% endblock %}
 {% block content %}
-<div class="row" style="justify-content:space-between">
+<div class="d-flex flex-wrap gap-2 align-items-center" style="justify-content:space-between">
   <h1>Cola de descargas</h1>
-  <div class="row">
+  <div class="d-flex flex-wrap gap-2 align-items-center">
     <form method="post" action="/queue/retry-errors"><button class="small">Reintentar errores</button></form>
     <form method="post" action="/queue/clear-cancelled"><button class="small">Borrar cancelados</button></form>
   </div>

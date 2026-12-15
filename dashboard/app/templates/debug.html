@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Debug · SerieDash{% endblock %}
 {% block content %}
-<div class="row" style="justify-content:space-between">
+<div class="d-flex flex-wrap gap-2 align-items-center" style="justify-content:space-between">
   <h1>Depuración</h1>
   <span class="pill">versión {{ debug_version }} · activo {{ (uptime // 60)|int }} min</span>
 </div>
