@@ -200,7 +200,17 @@ def _item_atres(item: dict, canal: str, desde: dt.date, hasta: dt.date) -> Noved
     temporada, numero = _parse_ep(titulo)
     fmt = (item.get("linkFormat") or {}).get("url") or ""
     grab = (item.get("link") or {}).get("url") or ""
-    url = urljoin(ATRES_WEB, fmt or grab) if (fmt or grab) else ""
+    raw = fmt or grab
+    if raw:
+        # premium.atresplayer.com no resuelve en la API de fichas → forzar www.
+        if raw.startswith("http"):
+            from urllib.parse import urlparse as _up
+            p = _up(raw)
+            url = urljoin(ATRES_WEB, p.path or "/") if "atresplayer.com" in (p.netloc or "") else raw
+        else:
+            url = urljoin(ATRES_WEB, raw)
+    else:
+        url = ""
     hora = when.astimezone(TZ_ES).strftime("%H:%M")
     sticker = item.get("stickerU7D") or "Emitido en TV"
     return Novedad(

@@ -153,6 +153,80 @@ def episode_paths(series: dict, episode: dict) -> tuple[Path, str, Path]:
     return outdir, base, outdir / f"{base}.mp4"
 
 
+def media_path(file_value: str | None) -> Path | None:
+    """Resuelve la ruta guardada en episodes.file (relativa a DATA o absoluta)."""
+    if not file_value:
+        return None
+    p = Path(file_value)
+    if p.is_absolute():
+        return p
+    return db.DATA / p
+
+
+def export_dir() -> Path | None:
+    raw = (db.settings().get("export_dir") or "").strip()
+    if not raw:
+        return None
+    return Path(raw).expanduser()
+
+
+def relocate_download(final: Path, series: dict, episode: dict) -> Path:
+    """Si hay export_dir, mueve el vídeo (y sidecars) a la carpeta compartida.
+
+    Mantiene Series/<serie>/Season X/…. Si falla el destino, deja el fichero local.
+    """
+    dest_root = export_dir()
+    if not dest_root:
+        return final
+    try:
+        dest_root.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        db.log(f"export_dir no usable ({dest_root}): {exc}", "warn")
+        return final
+
+    serie = safe_name(series.get("title") or "Serie")
+    season = int(episode.get("season") or 1)
+    target_dir = dest_root / serie / f"Season {season}"
+    try:
+        target_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        db.log(f"No se pudo crear {target_dir}: {exc}", "warn")
+        return final
+
+    moved = final
+    # Vídeo + posibles subtítulos/sidecars con el mismo stem.
+    stem = final.stem
+    parent = final.parent
+    candidates = [final]
+    try:
+        for p in parent.glob(f"{stem}.*"):
+            if p != final and p.is_file():
+                candidates.append(p)
+    except OSError:
+        pass
+
+    for src in candidates:
+        dst = target_dir / src.name
+        try:
+            if dst.exists():
+                dst.unlink()
+            shutil.move(str(src), str(dst))
+            if src == final:
+                moved = dst
+        except OSError as exc:
+            db.log(f"No se pudo mover {src.name} → {dst}: {exc}", "warn")
+            return final
+    return moved
+
+
+def store_file_ref(path: Path) -> str:
+    """Guarda ruta relativa a DATA si cabe; si no, absoluta (export en red)."""
+    try:
+        return str(path.resolve().relative_to(db.DATA.resolve()))
+    except ValueError:
+        return str(path.resolve())
+
+
 class Downloader:
     def __init__(self) -> None:
         self.tasks: list[asyncio.Task] = []
@@ -299,20 +373,7 @@ class Downloader:
             self._fail(job_id, ep_id, self._ytdlp_error(tail, code))
             return
 
-        rel = str(final.relative_to(db.DATA))
-        db.x(
-            "UPDATE episodes SET status='done', got=1, file=?, size=?, updated_at=? WHERE id=?",
-            (rel, final.stat().st_size, db.now(), ep_id),
-        )
-        db.x(
-            "UPDATE jobs SET status='done', progress=100, finished_at=?, speed=NULL, eta=NULL, error=NULL WHERE id=?",
-            (db.now(), job_id),
-        )
-        db.log(
-            f"Descargado {series['title']} T{episode['season']:02d}E{episode['number']:02d}",
-            "ok",
-            f"/series/{series['id']}",
-        )
+        self._mark_done(job_id, ep_id, series, episode, final)
 
     # ------------------------------------------------------------------
     # yt-dlp (Atresplayer / RTVE / Mitele)
@@ -844,21 +905,9 @@ class Downloader:
                        "El archivo final no se decodifica bien (clave incorrecta).")
             return
 
-        rel = str(final.relative_to(db.DATA))
-        db.x(
-            "UPDATE episodes SET status='done', got=1, file=?, size=?, updated_at=? WHERE id=?",
-            (rel, final.stat().st_size, db.now(), ep_id),
-        )
-        db.x(
-            "UPDATE jobs SET status='done', progress=100, finished_at=?, speed=NULL, eta=NULL"
-            " WHERE id=?",
-            (db.now(), job_id),
-        )
-        db.log(
-            f"Descargado {series['title']} T{episode['season']:02d}E{episode['number']:02d}"
-            f" ({len(keys.keys)} clave(s) Widevine)",
-            "ok",
-            f"/series/{series['id']}",
+        self._mark_done(
+            job_id, ep_id, series, episode, final,
+            extra=f" ({len(keys.keys)} clave(s) Widevine)",
         )
 
     async def _run_drm_tracks(self, job: dict, series: dict, episode: dict,
@@ -978,13 +1027,7 @@ class Downloader:
             self._fail(job_id, ep_id, "El resultado no se decodifica (clave incorrecta).")
             return
 
-        rel = str(final.relative_to(db.DATA))
-        db.x("UPDATE episodes SET status='done', got=1, file=?, size=?, updated_at=? WHERE id=?",
-             (rel, final.stat().st_size, db.now(), ep_id))
-        db.x("UPDATE jobs SET status='done', progress=100, finished_at=?, speed=NULL, eta=NULL"
-             " WHERE id=?", (db.now(), job_id))
-        db.log(f"Descargado {series['title']} T{episode['season']:02d}E{episode['number']:02d}",
-               "ok", f"/series/{series['id']}")
+        self._mark_done(job_id, ep_id, series, episode, final)
 
     def _norm_subs(self, files: list[Path]) -> list[Path]:
         """Renombra los subtítulos descargados según su contenido real."""
@@ -1111,13 +1154,10 @@ class Downloader:
             if path != contenedor:
                 _unlink(path)
 
-        rel = str(contenedor.relative_to(db.DATA))
-        db.x("UPDATE episodes SET status='done', got=1, file=?, size=?, updated_at=? WHERE id=?",
-             (rel, contenedor.stat().st_size, db.now(), ep_id))
-        db.x("UPDATE jobs SET status='done', progress=100, finished_at=?, speed=NULL, eta=NULL"
-             " WHERE id=?", (db.now(), job_id))
-        db.log(f"Descargado {series['title']} (vídeo + {len(audios)} audio(s) "
-               f"+ {len(subs)} subtítulo(s))", "ok", f"/series/{series['id']}")
+        self._mark_done(
+            job_id, ep_id, series, episode, contenedor,
+            extra=f" (vídeo + {len(audios)} audio(s) + {len(subs)} subtítulo(s))",
+        )
 
     def _download_track(self, url: str, dest: Path, headers: dict, job_id: int,
                         index: int, total_urls: int) -> float:
@@ -1277,6 +1317,36 @@ class Downloader:
 
     def _push(self, job_id: int, line: str) -> None:
         db.x("UPDATE jobs SET log=? WHERE id=?", ("\n".join([line])[:2000], job_id))
+
+    def _mark_done(self, job_id: int, ep_id: int, series: dict, episode: dict,
+                   final: Path, extra: str = "") -> None:
+        """Marca descarga OK y, si hay export_dir, mueve a la carpeta compartida."""
+        final = relocate_download(final, series, episode)
+        ref = store_file_ref(final)
+        db.x(
+            "UPDATE episodes SET status='done', got=1, file=?, size=?, updated_at=? WHERE id=?",
+            (ref, final.stat().st_size, db.now(), ep_id),
+        )
+        db.x(
+            "UPDATE jobs SET status='done', progress=100, finished_at=?,"
+            " speed=NULL, eta=NULL, error=NULL WHERE id=?",
+            (db.now(), job_id),
+        )
+        where = ""
+        dest = export_dir()
+        if dest:
+            try:
+                if final.resolve().is_relative_to(dest.expanduser().resolve()):
+                    where = f" → {dest}"
+            except (OSError, ValueError):
+                pass
+        db.log(
+            f"Descargado {series['title']} "
+            f"T{int(episode.get('season') or 0):02d}E{int(episode.get('number') or 0):02d}"
+            f"{extra}{where}",
+            "ok",
+            f"/series/{series['id']}",
+        )
 
     def _set(self, job_id: int, status: str, error: str | None = None) -> None:
         db.x("UPDATE jobs SET status=?, error=?, finished_at=? WHERE id=?",

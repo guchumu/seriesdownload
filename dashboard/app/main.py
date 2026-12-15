@@ -25,7 +25,7 @@ from . import router
 from . import db, notify, plugins, scheduler, service
 from .downloader import downloader
 
-APP_VERSION = "2026-12-15.8"
+APP_VERSION = "2026-12-15.9"
 
 # Sirve para saber exactamente qué código corre en el contenedor, sin depender
 # del número de versión (que se olvida de subir).
@@ -401,13 +401,13 @@ async def episode_info(eid: int):
     """Pistas del archivo descargado (idiomas, resolución) usando ffmpeg."""
     import subprocess
 
-    from .downloader import ffmpeg_bin
+    from .downloader import ffmpeg_bin, media_path
 
     ep = db.one("SELECT file, title, status FROM episodes WHERE id=?", (eid,))
     if not ep or not ep.get("file"):
         return JSONResponse({"ok": False, "error": "sin archivo"})
-    ruta = db.DATA / ep["file"]
-    if not ruta.is_file():
+    ruta = media_path(ep["file"])
+    if not ruta or not ruta.is_file():
         return JSONResponse({"ok": False, "error": "archivo no encontrado"})
     try:
         salida = subprocess.run([ffmpeg_bin(), "-hide_banner", "-i", str(ruta)],
@@ -481,9 +481,9 @@ async def settings_page(request: Request):
 async def settings_save(request: Request):
     form = await request.form()
     for key in ("quality", "audio", "subs", "workers", "cron", "timezone",
-                "auto_download", "telegram_token", "telegram_chat"):
+                "auto_download", "telegram_token", "telegram_chat", "export_dir"):
         if key in form:
-            db.set_setting(key, str(form.get(key)))
+            db.set_setting(key, str(form.get(key) or "").strip())
     db.set_setting("auto_download", "1" if form.get("auto_download") else "0")
     try:
         scheduler.configure()

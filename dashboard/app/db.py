@@ -68,6 +68,8 @@ DEFAULT_SETTINGS = {
     "auto_download": "1",
     "telegram_token": "",
     "telegram_chat": "",
+    # Carpeta (p.ej. montaje SMB/NFS) a la que mover tras descargar. Vacío = no mover.
+    "export_dir": "",
 }
 
 # Foco del panel: televisión en abierto española (descarga sin DRM).

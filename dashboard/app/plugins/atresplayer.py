@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import re
 from pathlib import Path
-from urllib.parse import parse_qs, urljoin, urlparse
+from urllib.parse import parse_qs, quote, unquote, urljoin, urlparse
 
 import httpx
 
@@ -15,6 +15,8 @@ WEB = "https://www.atresplayer.com"
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
 
 EP_RE = re.compile(r"Cap[ií]tulo\s+(\d+)", re.I)
+# premium.atresplayer.com/foo → suele existir en www como /programas/foo-espana/
+_SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$", re.I)
 
 
 def cookie_header_from_text(text: str) -> str:
@@ -26,6 +28,64 @@ def cookie_header_from_netscape(path: Path) -> str:
         return cookie_header_from_text(path.read_text(encoding="utf-8", errors="ignore"))
     except OSError:
         return ""
+
+
+def normalize_web_url(url: str) -> str:
+    """Fuerza www.atresplayer.com (premium.* no resuelve en la API de fichas)."""
+    raw = (url or "").strip()
+    if not raw:
+        return raw
+    parsed = urlparse(raw)
+    host = (parsed.netloc or "").lower()
+    if "atresplayer.com" not in host:
+        return raw
+    path = parsed.path or "/"
+    return urljoin(WEB, path)
+
+
+def _path_candidates(path: str) -> list[str]:
+    """Variantes de path cuando el slug corto (p.ej. /drag-race/) no existe en la API."""
+    path = "/" + (path or "").strip("/")
+    if not path.endswith("/"):
+        path += "/"
+    seen: list[str] = []
+    out: list[str] = []
+
+    def add(p: str) -> None:
+        p = "/" + p.strip("/") + "/"
+        if p not in seen:
+            seen.append(p)
+            out.append(p)
+
+    add(path)
+    parts = [p for p in path.strip("/").split("/") if p]
+    if not parts:
+        return out
+    slug = parts[-1]
+    # Si ya viene /programas/… o /series/…, probar también el slug suelto no aporta.
+    if len(parts) == 1 and _SLUG_RE.match(slug):
+        add(f"/programas/{slug}/")
+        add(f"/series/{slug}/")
+        if not slug.endswith("-espana"):
+            add(f"/programas/{slug}-espana/")
+            add(f"/series/{slug}-espana/")
+        for canal in ("antena3", "lasexta", "neox", "nova", "mega", "atreseries"):
+            add(f"/{canal}/programas/{slug}/")
+            if not slug.endswith("-espana"):
+                add(f"/{canal}/programas/{slug}-espana/")
+    elif len(parts) >= 2 and parts[0] in ("programas", "series") and _SLUG_RE.match(slug):
+        if not slug.endswith("-espana"):
+            add(f"/{parts[0]}/{slug}-espana/")
+    return out
+
+
+def _search_query_from_path(path: str) -> str:
+    parts = [p for p in (path or "").strip("/").split("/") if p]
+    if not parts:
+        return ""
+    slug = unquote(parts[-1])
+    slug = re.sub(r"-espana$", "", slug, flags=re.I)
+    return slug.replace("-", " ").strip()
 
 
 class AtresplayerPlugin(BasePlugin):
@@ -63,13 +123,73 @@ class AtresplayerPlugin(BasePlugin):
         except ValueError as e:
             raise PluginError(f"Atresplayer: respuesta no JSON en {what}") from e
 
+    async def _resolve_entry(self, client: httpx.AsyncClient, url: str) -> tuple[dict, str]:
+        """Resuelve la ficha API a partir de una URL web (con fallbacks)."""
+        clean = normalize_web_url(url)
+        path = urlparse(clean).path or "/"
+        last_err = ""
+
+        for candidate in _path_candidates(path):
+            try:
+                entry = await self._get(
+                    client,
+                    f"{API}/client/v1/url?href={quote(candidate, safe='/')}",
+                    "resolucion de URL",
+                )
+            except PluginError as exc:
+                last_err = str(exc)
+                if "HTTP 404" not in last_err and "HTTP 400" not in last_err:
+                    raise
+                continue
+            if entry.get("href"):
+                return entry, urljoin(WEB, candidate)
+
+        # Buscador de formatos (drag-race → Drag Race España → /programas/drag-race-espana/).
+        query = _search_query_from_path(path)
+        if query:
+            try:
+                data = await self._get(
+                    client,
+                    f"{API}/client/v1/row/search?entityType=ATPFormat&text={quote(query)}",
+                    "busqueda",
+                )
+            except PluginError as exc:
+                last_err = str(exc)
+                data = {}
+            slug = path.strip("/").split("/")[-1].lower() if path.strip("/") else ""
+            slug_base = re.sub(r"-espana$", "", slug)
+            best = None
+            for item in data.get("itemRows") or []:
+                link = item.get("link") or {}
+                if link.get("pageType") != "FORMAT" or not link.get("href"):
+                    continue
+                link_url = (link.get("url") or "").lower()
+                title = (item.get("title") or "").lower()
+                score = 0
+                if slug and slug in link_url:
+                    score += 5
+                if slug_base and slug_base in link_url:
+                    score += 4
+                if query and query.lower() in title:
+                    score += 2
+                if score and (best is None or score > best[0]):
+                    best = (score, item, link)
+            if best:
+                _score, item, link = best
+                web = urljoin(WEB, link.get("url") or path)
+                return {"href": link["href"], "pageType": "FORMAT"}, web
+
+        raise PluginError(
+            last_err or "Atresplayer: resolucion de URL devolvio HTTP 404. "
+            "Usa la URL de www.atresplayer.com (p.ej. /programas/…), no premium."
+        )
+
     async def browse(self, url: str) -> SeriesInfo:
-        path = urlparse(url).path
         headers = {"User-Agent": UA, "Accept": "application/json"}
         cookies = self._cookies()
 
         async with httpx.AsyncClient(timeout=30, headers=headers, follow_redirects=True) as client:
-            entry = await self._get(client, f"{API}/client/v1/url?href={path}", "resolucion de URL")
+            entry, canonical = await self._resolve_entry(client, url)
             page = await self._get(client, entry["href"], "ficha")
             if page.get("pageType") not in ("FORMAT", "SEASON", "EPISODE"):
                 raise PluginError("Atresplayer: pega la URL de una serie, temporada o capitulo.")
@@ -134,7 +254,7 @@ class AtresplayerPlugin(BasePlugin):
             return SeriesInfo(
                 external_id=str(fmt_id),
                 title=title,
-                url=url,
+                url=canonical or normalize_web_url(url),
                 poster=poster,
                 year="",
                 description=(page.get("shortDescription") or "")[:800],

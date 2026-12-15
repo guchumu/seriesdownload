@@ -54,6 +54,16 @@
           <div class="hint">Si está activo, al detectar un capítulo nuevo lo encola. Si no, solo avisa (actividad / Telegram).</div>
         </div>
 
+        <div class="col-12">
+          <label class="form-label">Carpeta de destino (tras descargar)</label>
+          <input class="form-control form-control-sm" type="text" name="export_dir"
+                 value="{{ st.export_dir or '' }}"
+                 placeholder="/mnt/series  ·  //NAS/Series  ·  /Volumes/compartida">
+          <div class="hint">Si está relleno, mueve el vídeo (y subtítulos) a esa carpeta manteniendo
+            <code>Serie/Season X/…</code>. Vacío = dejar solo en el disco local de SerieDash.
+            En Docker monta el share en el contenedor y pon aquí esa ruta.</div>
+        </div>
+
         <div class="col-12"><hr class="border-secondary opacity-25 my-1"></div>
         <div class="col-12"><div class="sd-card-title mb-0">Telegram</div></div>
         <div class="col-12 col-md-7">
