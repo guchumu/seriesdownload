@@ -100,7 +100,7 @@
 
 {% for g in seasons %}
   {% set season = g.season %}
-  {% set items = g.items %}
+  {% set items = g["items"] %}
   <details class="sd-card mb-2 sd-season" {% if g.abierta %}open{% endif %}>
     <summary class="d-flex flex-wrap justify-content-between align-items-center gap-2">
       <div class="d-flex flex-wrap align-items-center gap-2">
