@@ -356,37 +356,41 @@ class Downloader:
         if referer:
             args += ["--referer", referer, "--add-header", f"Origin: {referer.rstrip('/')}"]
 
-        cookie_path = Downloader._cookie_file_for(platform, cfg)
-        if cookie_path and cookie_path.is_file():
-            args += ["--cookies", str(cookie_path)]
-            return args
-
-        # Cookie en config (cabecera cruda) → fichero temporal Netscape mínimo.
-        raw = (cfg.get("cookie") or "").strip()
-        if raw and "atresplayer" in key:
-            tmp = db.COOKIES_DIR / f".ytdlp-{key}.txt"
-            try:
-                Downloader._write_netscape_cookie(tmp, "atresplayer.com", raw)
-                args += ["--cookies", str(tmp)]
-            except OSError:
-                args += ["--add-header", f"Cookie: {raw}"]
+        netscape = Downloader._netscape_cookies_path(platform, cfg)
+        if netscape:
+            args += ["--cookies", str(netscape)]
         return args
 
     @staticmethod
-    def _write_netscape_cookie(path: Path, domain: str, header: str) -> None:
-        lines = [
-            "# Netscape HTTP Cookie File",
-            "# SerieDash · generado para yt-dlp",
-        ]
-        for part in header.split(";"):
-            part = part.strip()
-            if "=" not in part:
-                continue
-            name, value = part.split("=", 1)
-            lines.append(
-                f".{domain.lstrip('.')}\tTRUE\t/\tFALSE\t0\t{name.strip()}\t{value.strip()}"
-            )
-        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    def _netscape_cookies_path(platform: dict, cfg: dict) -> Path | None:
+        """Devuelve un .txt Netscape para yt-dlp (convierte JSON si hace falta)."""
+        from . import cookies as cookies_mod
+
+        key = platform.get("key") or "plat"
+        domain_hint = {
+            "atresplayer": "atresplayer.com",
+            "rtve": "rtve.es",
+            "mitele": "mitele.es",
+        }.get(key, "")
+
+        raw = ""
+        src = Downloader._cookie_file_for(platform, cfg)
+        if src and src.is_file():
+            try:
+                raw = src.read_text("utf-8", "ignore")
+            except OSError:
+                raw = ""
+        if not raw:
+            raw = (cfg.get("cookie") or "").strip()
+        if not raw:
+            return None
+
+        out = db.COOKIES_DIR / f".ytdlp-{key}.netscape.txt"
+        try:
+            out.write_text(cookies_mod.to_netscape(raw, domain_hint), encoding="utf-8")
+            return out
+        except OSError:
+            return None
 
     @staticmethod
     def _find_output(outdir: Path, base: str) -> Path | None:
