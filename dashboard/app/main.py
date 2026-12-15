@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from datetime import date
 from urllib.parse import quote
 from pathlib import Path
@@ -25,7 +26,7 @@ from . import router
 from . import db, notify, plugins, scheduler, service
 from .downloader import downloader
 
-APP_VERSION = "2026-12-15.9"
+APP_VERSION = "2026-12-15.10"
 
 # Sirve para saber exactamente qué código corre en el contenedor, sin depender
 # del número de versión (que se olvida de subir).
@@ -36,6 +37,7 @@ FEATURES = [
     "debug_cookies",      # nombres de cookies en /debug
     "disney_catalogo",
     "lab",
+    "browse_dirs",        # selector de carpeta para export_dir
 ]
 
 BASE = Path(__file__).resolve().parent
@@ -297,6 +299,70 @@ async def queue_page(request: Request):
 @app.get("/api/queue")
 async def api_queue():
     return JSONResponse({"jobs": service.queue(), "stats": service.stats()})
+
+
+# Raíces típicas donde se montan shares (Docker, Synology, QNAP, Unraid, macOS).
+BROWSE_ROOTS = ["/mnt", "/media", "/volume1", "/share", "/srv", "/Volumes"]
+BROWSE_HIDDEN = {"/proc", "/sys", "/dev", "/run", "/boot", "/etc", "/bin", "/sbin",
+                 "/lib", "/lib64", "/usr", "/var", "/tmp", "/private", "/System"}
+BROWSE_MAX = 500
+
+
+def _browse_shortcuts() -> list[dict]:
+    seen, out = set(), []
+    for raw in BROWSE_ROOTS + [str(db.DATA), str(Path.home()), "/"]:
+        p = os.path.realpath(raw)
+        if p not in seen and os.path.isdir(p):
+            seen.add(p)
+            out.append({"name": raw, "path": p})
+    return out
+
+
+@app.get("/api/browse-dirs")
+def api_browse_dirs(path: str = ""):
+    """Lista subcarpetas (solo nombres) del sistema de ficheros donde corre SerieDash."""
+    raw = (path or "").strip()
+    if not raw:
+        cur = (db.settings().get("export_dir") or "").strip()
+        cands = [cur] + BROWSE_ROOTS + [str(db.DATA)]
+        raw = next((c for c in cands if c and os.path.isdir(os.path.expanduser(c))), "/")
+    if "\x00" in raw:
+        return JSONResponse({"ok": False, "error": "Ruta no válida"}, status_code=400)
+    raw = os.path.expanduser(raw)
+    if not os.path.isabs(raw):
+        return JSONResponse({"ok": False, "error": "La ruta debe ser absoluta"}, status_code=400)
+    cwd = os.path.realpath(raw)
+    if not os.path.isdir(cwd):
+        return JSONResponse({"ok": False, "error": f"No existe o no es una carpeta: {cwd}"}, status_code=404)
+    entries = []
+    try:
+        with os.scandir(cwd) as it:
+            for e in it:
+                if e.name.startswith("."):
+                    continue
+                full = os.path.join(cwd, e.name)
+                if full in BROWSE_HIDDEN:
+                    continue
+                try:
+                    if not e.is_dir():
+                        continue
+                except OSError:
+                    continue
+                entries.append({"name": e.name, "path": full})
+    except OSError as exc:
+        return JSONResponse({"ok": False, "error": f"No se puede leer {cwd}: {exc.strerror}"},
+                            status_code=403)
+    entries.sort(key=lambda x: x["name"].lower())
+    parent = os.path.dirname(cwd)
+    return {
+        "ok": True,
+        "cwd": cwd,
+        "parent": parent if parent != cwd else None,
+        "writable": os.access(cwd, os.W_OK),
+        "truncated": len(entries) > BROWSE_MAX,
+        "entries": entries[:BROWSE_MAX],
+        "shortcuts": _browse_shortcuts(),
+    }
 
 
 @app.post("/jobs/{jid}/cancel")

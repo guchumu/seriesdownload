@@ -8,6 +8,8 @@ services:
       - ./data:/data
       # CDM Widevine: cdms/ vive en la raíz del repo (client_id.bin + private_key.pem)
       - ../cdms:/cdms:ro
+      # Carpeta compartida para "Carpeta de destino" en Ajustes (elige /mnt/series):
+      # - /volume1/Series:/mnt/series
     environment:
       - TZ=${TZ:-Europe/Madrid}
       - CDM_DIR=/cdms

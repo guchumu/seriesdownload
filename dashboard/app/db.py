@@ -79,7 +79,7 @@ PLATFORMS = [
     # key, name, plugin, kind
     ("atresplayer", "Atresplayer (A3, laSexta…)", "atresplayer", "download"),
     ("rtve", "RTVE Play", "ytdlp", "download"),
-    ("mitele", "Mitele (Telecinco, Cuatro…)", "ytdlp", "download"),
+    ("mitele", "Mitele / Mediaset Infinity (Telecinco, Cuatro…)", "ytdlp", "download"),
     # El resto se mantiene en BD por compatibilidad con series ya dadas de alta,
     # pero se desactiva al arrancar (enabled=0).
     ("netflix", "Netflix", "tvmaze", "track"),
