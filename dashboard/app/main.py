@@ -26,7 +26,7 @@ from . import router
 from . import db, notify, plugins, scheduler, service
 from .downloader import downloader
 
-APP_VERSION = "2026-12-15.10"
+APP_VERSION = "2026-12-15.11"
 
 # Sirve para saber exactamente qué código corre en el contenedor, sin depender
 # del número de versión (que se olvida de subir).
@@ -38,6 +38,8 @@ FEATURES = [
     "disney_catalogo",
     "lab",
     "browse_dirs",        # selector de carpeta para export_dir
+    "novedades_peliculas",  # películas (CINE U7D, EPG, RTVE) en Novedades
+    "h264_aac",           # yt-dlp prioriza H.264+AAC y convierte si hace falta
 ]
 
 BASE = Path(__file__).resolve().parent
@@ -1061,7 +1063,7 @@ def _mark_got(ids: list[int], got: int) -> None:
 
 @app.get("/novedades", response_class=HTMLResponse)
 async def novedades_page(request: Request, dias: int = 3, plataforma: str = "",
-                         canal: str = ""):
+                         canal: str = "", tipo: str = ""):
     dias = max(0, min(7, dias))
     items = await asyncio.to_thread(novedades_mod.novedades, -dias, dias)
     items = [n for n in items if n.plataforma in db.FOCO_KEYS]
@@ -1070,6 +1072,8 @@ async def novedades_page(request: Request, dias: int = 3, plataforma: str = "",
         items = [n for n in items if (n.canal or "").lower() == canal.lower()]
     elif plataforma:
         items = [n for n in items if n.plataforma == plataforma]
+    if tipo in ("serie", "pelicula"):
+        items = [n for n in items if n.tipo == tipo]
 
     mis_series = {
         (s["title"] or "").lower(): s
@@ -1093,8 +1097,27 @@ async def novedades_page(request: Request, dias: int = 3, plataforma: str = "",
         db.FOCO_KEYS,
     )
     return render(request, "novedades.html", items=items, dias=dias,
-                  plataforma=plataforma, canal=canal, canales=canales,
+                  plataforma=plataforma, canal=canal, canales=canales, tipo=tipo,
                   recientes=recientes, nombres=dict(novedades_mod.NOMBRES_FOCO))
+
+
+@app.post("/novedades/descargar")
+async def novedades_descargar(request: Request):
+    """Película de Novedades: alta como ficha de un solo vídeo y a la cola."""
+    form = await request.form()
+    platform = (form.get("platform") or "").strip()
+    url = (form.get("url") or "").strip()
+    if not url or platform not in db.FOCO_KEYS:
+        return back("/novedades", err="Falta la URL o la plataforma.")
+    try:
+        res = await service.add_series(platform, url)
+    except plugins.PluginError as exc:
+        return back("/novedades", err=str(exc)[:300])
+    except Exception as exc:  # noqa: BLE001
+        return back("/novedades", err=f"Error inesperado: {exc}"[:300])
+    sid = res["series_id"]
+    n = service.enqueue_series(sid)
+    return back(f"/series/{sid}", msg=f"Añadida {res['series'].title}: {n} a la cola.")
 
 
 @app.get("/pendientes", response_class=HTMLResponse)

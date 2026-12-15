@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import unicodedata
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urljoin, urlparse
 
@@ -19,6 +20,32 @@ ROW_PAGE_SIZE = 50
 ROW_MAX_PAGES = 40
 # premium.atresplayer.com/foo → suele existir en www como /programas/foo-espana/
 _SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$", re.I)
+
+
+# Franjas de cine con las que Atresmedia titula las películas emitidas.
+_CINE_RE = re.compile(
+    r"^\s*(?:(?:multi)?cine\b[^:]*|el taquillazo|neox kidz|supernova)\s*:\s*", re.I
+)
+
+
+def clean_cine_title(title: str, image_title: str = "") -> str:
+    """«CINE: WONDER» (+ imagen «Cine: Wonder») → «Wonder»; «CINE SUPERNOVA: EL FAVOR» → «El favor»."""
+    def limpiar(t: str) -> str:
+        t = _CINE_RE.sub("", (t or "").strip())
+        return re.sub(r"\s*\((?:estreno|reestreno)\)\s*$", "", t, flags=re.I).strip()
+
+    def clave(t: str) -> str:
+        t = unicodedata.normalize("NFKD", t.casefold())
+        return "".join(ch for ch in t if ch.isalnum())
+
+    t = limpiar(title)
+    alt = limpiar(image_title)
+    # El título de la imagen trae mejor capitalización, pero a veces lleva añadidos («(sección)»).
+    if alt and clave(alt) == clave(t):
+        t = alt
+    if t.isupper():
+        t = t.capitalize()
+    return t or (title or "").strip()
 
 
 def cookie_header_from_text(text: str) -> str:
@@ -199,6 +226,12 @@ class AtresplayerPlugin(BasePlugin):
             "Usa la URL de www.atresplayer.com (p.ej. /programas/…), no premium."
         )
 
+    async def refresh(self, series: dict) -> list[EpisodeInfo]:
+        # Una grabación no gana capítulos y su URL caduca a los 7 días.
+        if str(series.get("external_id") or "").startswith("recording:"):
+            return []
+        return await super().refresh(series)
+
     async def browse(self, url: str) -> SeriesInfo:
         headers = {"User-Agent": UA, "Accept": "application/json"}
         cookies = self._cookies()
@@ -206,8 +239,10 @@ class AtresplayerPlugin(BasePlugin):
         async with httpx.AsyncClient(timeout=30, headers=headers, follow_redirects=True) as client:
             entry, canonical = await self._resolve_entry(client, url)
             page = await self._get(client, entry["href"], "ficha")
+            if page.get("pageType") == "RECORDING":
+                return self._recording_info(page, canonical or normalize_web_url(url))
             if page.get("pageType") not in ("FORMAT", "SEASON", "EPISODE"):
-                raise PluginError("Atresplayer: pega la URL de una serie, temporada o capitulo.")
+                raise PluginError("Atresplayer: pega la URL de una serie, temporada, capitulo o grabación.")
 
             fmt = page.get("format") or {}
             fmt_id = fmt.get("id")
@@ -294,28 +329,55 @@ class AtresplayerPlugin(BasePlugin):
                 episodes=episodes,
             )
 
+    @staticmethod
+    def _recording_info(page: dict, canonical: str) -> SeriesInfo:
+        """Grabación U7D (películas «CINE: …»): una ficha con un único vídeo."""
+        rid = page.get("id") or ""
+        if not rid:
+            raise PluginError("Atresplayer: la grabación no trae identificador.")
+        img = page.get("image") or {}
+        title = clean_cine_title(page.get("title") or img.get("title") or "Película",
+                                 img.get("title") or "")
+        poster = ""
+        if img.get("pathHorizontal"):
+            poster = f"{img['pathHorizontal']}1280x720.jpg"
+        return SeriesInfo(
+            external_id=f"recording:{rid}",
+            title=title,
+            url=canonical,
+            poster=poster,
+            year="",
+            description=(page.get("description") or "")[:800],
+            episodes=[EpisodeInfo(season=1, number=1, title=title, url=canonical,
+                                  external_id=rid)],
+        )
+
     async def resolve(self, series: dict, episode: dict) -> str:
+        eid = episode.get("external_id") or ""
+        if not eid:
+            raise PluginError("Atresplayer: el capítulo no tiene external_id; vuelve a escanear la serie.")
+        grabacion = (str(series.get("external_id") or "").startswith("recording:")
+                     or "/grabaciones/" in (episode.get("url") or ""))
         cookies = self._cookies()
-        if not cookies:
+        if not cookies and not grabacion:
             raise PluginError(
                 "Atresplayer necesita cookies. Exporta las cookies del navegador a /data/cookies/atresplayer.txt "
                 "y pon 'atresplayer.txt' en Ajustes > Atresplayer."
             )
-        eid = episode.get("external_id") or ""
-        if not eid:
-            raise PluginError("Atresplayer: el capítulo no tiene external_id; vuelve a escanear la serie.")
         headers = {
             "User-Agent": UA,
-            "Cookie": cookies,
             "Accept": "application/json",
             "Origin": WEB,
             "Referer": f"{WEB}/",
         }
+        if cookies:
+            headers["Cookie"] = cookies
+        endpoint = "recording" if grabacion else "episode"
         ultimo = ""
         async with httpx.AsyncClient(timeout=30, headers=headers, follow_redirects=True) as client:
             for intento in range(3):
                 try:
-                    r = await client.get(f"{API}/player/v1/episode/{eid}")
+                    r = await client.get(f"{API}/player/v1/{endpoint}/{eid}")
                 except httpx.HTTPError as exc:
                     ultimo = str(exc)
                     await asyncio.sleep(1.2 * (intento + 1))
@@ -323,6 +385,10 @@ class AtresplayerPlugin(BasePlugin):
                 if r.status_code == 403:
                     raise PluginError(
                         "Atresplayer: sesión caducada o cuenta sin acceso (renueva la cookie)."
+                    )
+                if r.status_code == 404 and grabacion:
+                    raise PluginError(
+                        "Atresplayer: la grabación ya no está disponible (U7D caduca a los 7 días)."
                     )
                 if r.status_code != 200:
                     raise PluginError(f"Atresplayer: player HTTP {r.status_code}")

@@ -15,6 +15,11 @@
         <option value="{{ clave }}" {{ "selected" if plataforma == clave else "" }}>{{ nombre }}</option>
       {% endfor %}
     </select>
+    <select class="form-select form-select-sm w-auto" name="tipo">
+      <option value="">Series y películas</option>
+      <option value="serie" {{ "selected" if tipo == "serie" else "" }}>Solo series</option>
+      <option value="pelicula" {{ "selected" if tipo == "pelicula" else "" }}>Solo películas</option>
+    </select>
     <select class="form-select form-select-sm w-auto" name="canal">
       <option value="">Canales</option>
       {% for c in canales %}
@@ -25,7 +30,8 @@
   </form>
 </div>
 
-<p class="hint mb-3">Atresplayer U7D, Mitele (Telecinco/Cuatro…), RTVE. Misma serie = una tarjeta (días agrupados). Filtra por canal para laSexta, Telecinco, etc.</p>
+<p class="hint mb-3">Atresplayer U7D, Mitele (Telecinco/Cuatro…), RTVE. Misma serie = una tarjeta (días agrupados). Filtra por canal para laSexta, Telecinco, etc.
+Las películas llevan la etiqueta «Película»: «Descargar» las da de alta como ficha de un solo vídeo y las encola. Las descargas salen en MP4 H.264 + AAC.</p>
 
 {% if items %}
 <div class="novedades">
@@ -48,6 +54,7 @@
         </div>
         <div class="nov-ep">{{ n.capitulo }}</div>
         <div class="d-flex flex-wrap gap-1 align-items-center mt-1">
+          {% if n.tipo == 'pelicula' %}<span class="sd-badge new">Película</span>{% endif %}
           <span class="sd-pill">{{ nombres.get(n.plataforma, n.plataforma) }}</span>
           <span class="sd-pill">{{ n.canal }}</span>
           {% if n.fechas and n.fechas|length > 1 %}
@@ -59,6 +66,13 @@
           {% if n.en_biblioteca %}<span class="sd-badge done">biblioteca</span>{% endif %}
           {% if n.url and not n.en_biblioteca and n.plataforma in ['atresplayer','rtve','mitele'] and n.fuente == 'movistar-epg' %}
             <a class="btn btn-sm btn-outline-secondary py-0" href="{{ n.url }}" target="_blank" rel="noopener">Buscar en Mitele</a>
+          {% elif n.tipo == 'pelicula' and n.url and not n.en_biblioteca and n.plataforma in ['atresplayer','rtve'] %}
+            <form class="d-inline" method="post" action="/novedades/descargar">
+              <input type="hidden" name="platform" value="{{ n.plataforma }}">
+              <input type="hidden" name="url" value="{{ n.url }}">
+              <button class="btn btn-sm btn-primary py-0">Descargar</button>
+            </form>
+            <a class="btn btn-sm btn-outline-secondary py-0" href="/add?platform={{ n.plataforma }}&prefill={{ n.url|urlencode }}">Añadir</a>
           {% elif n.url and not n.en_biblioteca and n.plataforma in ['atresplayer','rtve','mitele'] %}
             <a class="btn btn-sm btn-outline-secondary py-0" href="/add?platform={{ n.plataforma }}&prefill={{ n.url|urlencode }}">Añadir</a>
           {% elif n.url %}

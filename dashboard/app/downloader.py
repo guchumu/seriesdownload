@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import shutil
 import uuid
 from pathlib import Path
@@ -31,6 +32,28 @@ def _certificado(cfg: dict) -> bytes | None:
 
 
 YTDLP = os.environ.get("YTDLP_BIN") or shutil.which("yt-dlp") or "yt-dlp"
+
+# Las renditions de audio HLS (Atresplayer, RTVE…) no declaran códec: acodec~=? las admite.
+_H264 = "[vcodec~='^(avc|h264)']"
+_AAC = "[acodec~=?'^(mp4a|aac)']"
+
+
+def ytdlp_format(quality: int) -> str:
+    """H.264 + AAC hasta `quality` de alto; si no existe, lo mejor dentro de esa altura."""
+    q = int(quality or 720)
+    return (
+        f"bv*[height<={q}]{_H264}+ba{_AAC}"
+        f"/b[height<={q}]{_H264}{_AAC}"
+        f"/bv*[height<={q}]+ba*/b[height<={q}]/bv*+ba*/b"
+    )
+
+
+def ytdlp_sort(audio: str = "") -> str:
+    campos = ["vcodec:h264", "acodec:aac"]
+    if audio and audio != "any":
+        campos.insert(0, f"lang:{audio}")
+    return ",".join(campos)
+
 
 _TOOLS = Path(__file__).resolve().parent.parent / "tools"
 
@@ -324,15 +347,14 @@ class Downloader:
 
         cmd = [
             YTDLP, "--no-color", "--newline", "--no-playlist", "--continue",
-            "-f", f"bv*[height<={quality}]+ba*/b[height<={quality}]/bv*+ba*",
+            "-f", ytdlp_format(quality),
             "--merge-output-format", "mp4",
             "--retries", "15", "--fragment-retries", "30",
             "--concurrent-fragments", "4",
         ]
         cmd += self._ytdlp_session_args(platform, cfg, stream)
         audio = (series.get("audio") or "").strip()
-        if audio and audio != "any":
-            cmd += ["-S", f"lang:{audio}"]
+        cmd += ["-S", ytdlp_sort(audio)]
         if subs:
             cmd += ["--write-subs", "--sub-langs", subs, "--sub-format", "vtt"]
         cmd += ["-o", str(outdir / f"{base}.%(ext)s"), stream]
@@ -373,7 +395,59 @@ class Downloader:
             self._fail(job_id, ep_id, self._ytdlp_error(tail, code))
             return
 
+        final = await self._ensure_h264_aac(job_id, final)
+        if job_id in self.cancelled:
+            self._finish_cancel(job_id, ep_id)
+            return
         self._mark_done(job_id, ep_id, series, episode, final)
+
+    async def _ensure_h264_aac(self, job_id: int, path: Path) -> Path:
+        """Deja el fichero en MP4 con vídeo H.264 y audio AAC (copia lo que ya cumple)."""
+        ffmpeg = ffmpeg_bin()
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                ffmpeg, "-hide_banner", "-i", str(path),
+                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+            )
+            _, err = await asyncio.wait_for(proc.communicate(), timeout=60)
+        except (OSError, asyncio.TimeoutError):
+            return path
+        info = (err or b"").decode("utf-8", "replace")
+        vcodecs = re.findall(r"Stream #\S+.*?: Video: (\w+)", info)
+        acodecs = re.findall(r"Stream #\S+.*?: Audio: (\w+)", info)
+        video_ok = all(c == "h264" for c in vcodecs)
+        audio_ok = all(c == "aac" for c in acodecs)
+        if video_ok and audio_ok and path.suffix.lower() == ".mp4":
+            return path
+
+        dur = None
+        m = re.search(r"Duration: (\d+):(\d+):(\d+(?:\.\d+)?)", info)
+        if m:
+            dur = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+        dst = path.with_name(path.stem + ".h264aac.mp4")
+        cmd = [ffmpeg, "-hide_banner", "-y", "-loglevel", "error", "-nostats",
+               "-progress", "pipe:1", "-i", str(path),
+               "-map", "0:v:0", "-map", "0:a?", "-c", "copy"]
+        if not video_ok:
+            cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"]
+        if not audio_ok:
+            cmd += ["-c:a", "aac", "-b:a", "192k"]
+        cmd += ["-movflags", "+faststart", str(dst)]
+        self._push(job_id, f"Convirtiendo a H.264/AAC (vídeo {','.join(vcodecs) or '?'}, "
+                           f"audio {','.join(acodecs) or '?'})…")
+        code = await self._spawn(job_id, cmd, duration=dur)
+        if code != 0 or not dst.is_file() or dst.stat().st_size < 100_000:
+            _unlink(dst)
+            db.log(f"No se pudo convertir {path.name} a H.264/AAC; se deja el original.", "warn")
+            return path
+        target = path.with_suffix(".mp4")
+        _replace(dst, target)
+        if not target.is_file() or dst.exists():
+            _unlink(dst)
+            return path
+        if path != target:
+            _unlink(path)
+        return target
 
     # ------------------------------------------------------------------
     # yt-dlp (Atresplayer / RTVE / Mitele)
