@@ -14,7 +14,9 @@ API = "https://api.atresplayer.com"
 WEB = "https://www.atresplayer.com"
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
 
-EP_RE = re.compile(r"Cap[ií]tulo\s+(\d+)", re.I)
+EP_RE = re.compile(r"(?:Cap[ií]tulo\s+|Programa\s+|\bP)(\d+)\b", re.I)
+ROW_PAGE_SIZE = 50
+ROW_MAX_PAGES = 40
 # premium.atresplayer.com/foo → suele existir en www como /programas/foo-espana/
 _SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$", re.I)
 
@@ -123,6 +125,19 @@ class AtresplayerPlugin(BasePlugin):
         except ValueError as e:
             raise PluginError(f"Atresplayer: respuesta no JSON en {what}") from e
 
+    async def _row_items(self, client: httpx.AsyncClient, href: str, what: str) -> list[dict]:
+        """Todos los itemRows de una fila paginada (la API sirve 10 por pagina por defecto)."""
+        items: list[dict] = []
+        for page_n in range(ROW_MAX_PAGES):
+            # copy_merge_params: params= de httpx sustituiria la query (entityType, seasonId...).
+            url = httpx.URL(href).copy_merge_params({"size": ROW_PAGE_SIZE, "page": page_n})
+            data = await self._get(client, str(url), what)
+            batch = data.get("itemRows") or []
+            items.extend(batch)
+            if not batch or not (data.get("pageInfo") or {}).get("hasNext"):
+                break
+        return items
+
     async def _resolve_entry(self, client: httpx.AsyncClient, url: str) -> tuple[dict, str]:
         """Resuelve la ficha API a partir de una URL web (con fallbacks)."""
         clean = normalize_web_url(url)
@@ -228,13 +243,28 @@ class AtresplayerPlugin(BasePlugin):
                 ep_row = next((r for r in rows if r.get("type") == "EPISODE"), None)
                 if not ep_row:
                     continue
-                row = await self._get(client, ep_row["href"], f"capitulos T{snum}")
-                for idx, item in enumerate(row.get("itemRows") or [], start=1):
-                    link = (item.get("link") or {}).get("url") or ""
-                    if not link:
-                        continue
+                items = [
+                    it for it in await self._row_items(client, ep_row["href"], f"capitulos T{snum}")
+                    if (it.get("link") or {}).get("url")
+                ]
+                # El orden de la fila varia (a veces mas reciente primero): numerar por titulo
+                # y dar a los que no lo traen numeros libres a partir del mayor.
+                nums: list[int | None] = []
+                used: set[int] = set()
+                for item in items:
                     m = EP_RE.search(item.get("title") or "")
-                    num = int(m.group(1)) if m else idx
+                    n = int(m.group(1)) if m else None
+                    if n in used:
+                        n = None
+                    if n is not None:
+                        used.add(n)
+                    nums.append(n)
+                next_free = max(used, default=0) + 1
+                for item, num in zip(items, nums):
+                    if num is None:
+                        num = next_free
+                        next_free += 1
+                    link = item["link"]["url"]
                     episodes.append(
                         EpisodeInfo(
                             season=snum,
