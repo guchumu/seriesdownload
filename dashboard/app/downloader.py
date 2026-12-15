@@ -116,11 +116,41 @@ def ffmpeg_bin() -> str:
     return shutil.which("ffmpeg") or "ffmpeg"
 
 BAD = '<>:"/\\|?*'
+_EP_PREFIX = __import__("re").compile(
+    r"^\s*(?:T|S)?\d{1,2}\s*[-xXeE]\s*(?:C|E)?\d{1,3}\s*[:.\-]?\s*",
+    __import__("re").I,
+)
 
 
 def safe_name(name: str) -> str:
-    clean = "".join(c for c in name if c not in BAD).strip().strip(".")
-    return clean[:120] or "serie"
+    clean = "".join(c for c in (name or "") if c not in BAD).strip().strip(".")
+    clean = " ".join(clean.split())
+    return clean[:180] or "serie"
+
+
+def episode_title_clean(title: str) -> str:
+    """Quita prefijos tipo 'T2 - C1:' del título del capítulo."""
+    t = _EP_PREFIX.sub("", (title or "").strip())
+    return safe_name(t) or "Capitulo"
+
+
+def episode_paths(series: dict, episode: dict) -> tuple[Path, str, Path]:
+    """Devuelve (carpeta, nombre_base_sin_ext, ruta_final_mp4_preferida).
+
+    Estructura:
+      Series/<serie>/Season X/<serie> - S0XE0X - <capitulo>.mp4
+    """
+    serie = safe_name(series.get("title") or "Serie")
+    season = int(episode.get("season") or 1)
+    number = int(episode.get("number") or 0)
+    cap = episode_title_clean(episode.get("title") or "")
+    code = f"S{season:02d}E{number:02d}"
+    outdir = db.SERIES_DIR / serie / f"Season {season}"
+    base = f"{serie} - {code} - {cap}"
+    # Límite razonable de nombre de fichero en filesystems comunes.
+    if len(base) > 200:
+        base = base[:200].rstrip(" .-_")
+    return outdir, base, outdir / f"{base}.mp4"
 
 
 class Downloader:
@@ -205,8 +235,7 @@ class Downloader:
             self._fail(job_id, ep_id, str(exc))
             return
 
-        outdir = db.SERIES_DIR / platform["key"] / safe_name(series["title"]) / f"S{episode['season']:02d}"
-        base = f"S{episode['season']:02d}E{episode['number']:02d}"
+        outdir, base, _prefer = episode_paths(series, episode)
 
         # Contenido protegido con Widevine (Netflix, Prime, Disney+...):
         # se obtienen las claves con el CDM y se descifra al vuelo con ffmpeg.

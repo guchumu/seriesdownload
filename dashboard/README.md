@@ -139,8 +139,8 @@ dashboard/
 Salida de descargas:
 
 ```
-data/Series/<plataforma>/<serie>/S01/S01E01.mp4
-data/Series/<plataforma>/<serie>/S01/S01E01.es.vtt
+data/Series/<serie>/Season X/<serie> - S0XE0X - <capitulo>.mp4
+data/Series/<serie>/Season X/<serie> - S0XE0X - <capitulo>.es.vtt
 ```
 
 ## API rápida
