@@ -65,7 +65,13 @@ DEFAULT_SETTINGS = {
     "workers": "2",
     "cron": "0 6 * * *",          # todos los días 06:00
     "timezone": "Europe/Madrid",
-    "auto_download": "1",
+    # Instalaciones nuevas: no encolar solo (llenó un disco). Las BD existentes conservan su valor.
+    "auto_download": "0",
+    # Control de Biblioteca: play = cron + auto-descarga · pause = sin escaneo ni encolado
+    # automático (la cola sigue) · stop = nada descarga, cola vaciada, auto_download=0.
+    "auto_mode": "play",
+    # auto_download que había antes de pulsar Parar, para restaurarlo con Play.
+    "auto_download_prev": "",
     "telegram_token": "",
     "telegram_chat": "",
     # Carpeta (p.ej. montaje SMB/NFS) a la que mover tras descargar. Vacío = no mover.
@@ -131,6 +137,15 @@ def settings() -> dict[str, str]:
 def set_setting(key: str, value: str) -> None:
     x("INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
       (key, value))
+
+
+AUTO_MODES = ("play", "pause", "stop")
+
+
+def auto_mode() -> str:
+    row = one("SELECT value FROM settings WHERE key='auto_mode'")
+    mode = (row["value"] if row else "play").strip().lower()
+    return mode if mode in AUTO_MODES else "play"
 
 
 def log(message: str, level: str = "info", link: str | None = None) -> None:

@@ -293,6 +293,8 @@ class Downloader:
                 self._fail(job["id"], job["episode_id"], f"Error interno · {detalle}")
 
     def _claim(self) -> dict | None:
+        if db.auto_mode() == "stop":
+            return None
         with db.conn() as c:
             c.execute("BEGIN IMMEDIATE")
             row = c.execute(
@@ -359,7 +361,9 @@ class Downloader:
             cmd += ["--write-subs", "--sub-langs", subs, "--sub-format", "vtt"]
         cmd += ["-o", str(outdir / f"{base}.%(ext)s"), stream]
 
-        self.cancelled.discard(job_id)
+        if job_id in self.cancelled:
+            self._finish_cancel(job_id, ep_id)
+            return
         proc = await asyncio.create_subprocess_exec(
             *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT
         )
@@ -1472,6 +1476,24 @@ class Downloader:
         db.x("UPDATE episodes SET status='new', updated_at=? WHERE id=? AND status!='done'",
              (db.now(), job["episode_id"]))
         return True
+
+    def cancel_all(self, running: bool = True) -> tuple[int, int]:
+        """Cancela los pendientes (y, si se pide, los que están en curso)."""
+        with db.conn() as c:
+            c.execute("BEGIN IMMEDIATE")
+            pend = [r["episode_id"] for r in c.execute(
+                "SELECT episode_id FROM jobs WHERE status='pending'").fetchall()]
+            c.execute("UPDATE jobs SET status='cancelled', error='Parado desde Biblioteca',"
+                      " finished_at=? WHERE status='pending'", (db.now(),))
+            for ep_id in pend:
+                c.execute("UPDATE episodes SET status='new', updated_at=? WHERE id=?"
+                          " AND status!='done'", (db.now(), ep_id))
+            c.commit()
+        n_running = 0
+        if running:
+            for row in db.q("SELECT id FROM jobs WHERE status='running'"):
+                n_running += 1 if self.cancel(row["id"]) else 0
+        return len(pend), n_running
 
     def clear_cancelled(self) -> int:
         rows = db.q("SELECT id FROM jobs WHERE status='cancelled'")

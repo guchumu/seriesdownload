@@ -26,7 +26,7 @@ from . import router
 from . import db, notify, plugins, scheduler, service
 from .downloader import downloader
 
-APP_VERSION = "2026-12-15.11"
+APP_VERSION = "2026-12-15.12"
 
 # Sirve para saber exactamente qué código corre en el contenedor, sin depender
 # del número de versión (que se olvida de subir).
@@ -40,6 +40,7 @@ FEATURES = [
     "browse_dirs",        # selector de carpeta para export_dir
     "novedades_peliculas",  # películas (CINE U7D, EPG, RTVE) en Novedades
     "h264_aac",           # yt-dlp prioriza H.264+AAC y convierte si hace falta
+    "auto_mode",          # play/pausa/parar de escaneo y auto-descarga en Biblioteca
 ]
 
 BASE = Path(__file__).resolve().parent
@@ -84,6 +85,7 @@ def render(request: Request, name: str, **ctx) -> HTMLResponse:
         "request": request,
         "stats": service.stats(),
         "next_run": scheduler.next_run(),
+        "auto": service.auto_status(),
         "msg": request.query_params.get("msg", ""),
         "err": request.query_params.get("err", ""),
         "app_version": APP_VERSION,
@@ -220,10 +222,14 @@ async def series_check(sid: int):
     return back(f"/series/{sid}", msg=f"{res['new']} nuevos, {res['queued']} en cola")
 
 
+def _aviso_parado() -> str:
+    return " (Auto parado: no se descarga hasta pulsar Activo o Pausa)" if db.auto_mode() == "stop" else ""
+
+
 @app.post("/series/{sid}/download")
 async def series_download(sid: int):
     n = service.enqueue_series(sid)
-    return back(f"/series/{sid}", msg=f"{n} capitulos a la cola")
+    return back(f"/series/{sid}", msg=f"{n} capitulos a la cola{_aviso_parado()}")
 
 
 @app.post("/series/{sid}/download-selected")
@@ -235,7 +241,7 @@ async def series_download_selected(sid: int, request: Request):
             n += 1 if service.enqueue_episode(int(raw)) else 0
         except ValueError:
             continue
-    return back(f"/series/{sid}", msg=f"{n} capitulos a la cola")
+    return back(f"/series/{sid}", msg=f"{n} capitulos a la cola{_aviso_parado()}")
 
 
 @app.post("/series/{sid}/toggle")
@@ -274,7 +280,8 @@ async def episode_download(eid: int):
     ep = db.one("SELECT * FROM episodes WHERE id=?", (eid,))
     ok = service.enqueue_episode(eid)
     target = f"/series/{ep['series_id']}" if ep else "/library"
-    return back(target, msg="A la cola" if ok else "", err="" if ok else "No se pudo encolar")
+    return back(target, msg=f"A la cola{_aviso_parado()}" if ok else "",
+                err="" if ok else "No se pudo encolar")
 
 
 @app.post("/episodes/{eid}/skip")
@@ -287,9 +294,32 @@ async def episode_skip(eid: int):
     return back(f"/series/{ep['series_id']}" if ep else "/library", msg="Omitido")
 
 
+@app.post("/library/auto/{action}")
+async def library_auto(action: str, request: Request):
+    form = await request.form()
+    nxt = (form.get("next") or "/library").strip()
+    if not nxt.startswith("/"):
+        nxt = "/library"
+    if action not in db.AUTO_MODES:
+        return back(nxt, err="Acción desconocida")
+    resumen = service.set_auto_mode(action)
+    try:
+        scheduler.configure()
+    except Exception:  # noqa: BLE001
+        pass
+    return back(nxt, msg=resumen)
+
+
+@app.get("/api/auto")
+async def api_auto():
+    return JSONResponse({**service.auto_status(), "next_run": scheduler.next_run()})
+
+
 @app.post("/check-all")
 async def check_all_now():
-    asyncio.create_task(scheduler.check_all())
+    asyncio.create_task(scheduler.check_all(manual=True))
+    if db.auto_mode() != "play":
+        return back("/", msg="Comprobando todas las series (auto no activo: no se encola nada)")
     return back("/", msg="Comprobando todas las series en segundo plano")
 
 
@@ -553,6 +583,7 @@ async def settings_save(request: Request):
         if key in form:
             db.set_setting(key, str(form.get(key) or "").strip())
     db.set_setting("auto_download", "1" if form.get("auto_download") else "0")
+    db.set_setting("auto_download_prev", "")
     try:
         scheduler.configure()
     except Exception:  # noqa: BLE001

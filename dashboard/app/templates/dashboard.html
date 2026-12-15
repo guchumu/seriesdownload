@@ -11,6 +11,9 @@
   </div>
 </div>
 
+{% set next_back = "/" %}
+{% include "_auto_control.html" %}
+
 <div class="row g-2 mb-3">
   <div class="col-6 col-md-3">
     <div class="sd-card py-2"><div class="text-secondary small">Series</div><div class="kpi">{{ stats.series or 0 }}</div></div>

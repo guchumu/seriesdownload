@@ -77,6 +77,9 @@ def enqueue_episode(episode_id: int) -> bool:
         " started_at=NULL, finished_at=NULL",
         (episode_id, db.now()),
     )
+    job = db.one("SELECT id FROM jobs WHERE episode_id=?", (episode_id,))
+    if job:
+        downloader.cancelled.discard(job["id"])
     db.x("UPDATE episodes SET status='queued', updated_at=? WHERE id=?", (db.now(), episode_id))
     return True
 
@@ -186,7 +189,9 @@ async def refresh_series(series_id: int) -> dict:
     new = len(nuevos)
     db.x("UPDATE series SET last_check=? WHERE id=?", (db.now(), series_id))
     queued = 0
-    if platform["kind"] == "download" and series["monitored"] and db.settings().get("auto_download", "1") == "1":
+    mode = db.auto_mode()
+    if (platform["kind"] == "download" and series["monitored"] and mode == "play"
+            and db.settings().get("auto_download", "0") == "1"):
         queued = enqueue_series(series_id)
     if new:
         db.log(
@@ -204,9 +209,62 @@ async def refresh_series(series_id: int) -> dict:
         )
         if queued:
             msg += f"\nEncolados para descarga: {queued}"
+        elif mode != "play":
+            msg += f"\nAuto {AUTO_LABELS[mode]}: no se encola nada."
         if notify.configured():
             await notify.send(msg)
     return {"new": new, "queued": queued, "total": len(infos)}
+
+
+AUTO_LABELS = {"play": "activo", "pause": "pausado", "stop": "parado"}
+
+
+def auto_status() -> dict:
+    st = db.settings()
+    mode = db.auto_mode()
+    counts = db.one(
+        "SELECT (SELECT COUNT(*) FROM jobs WHERE status='pending') AS pending,"
+        " (SELECT COUNT(*) FROM jobs WHERE status='running') AS running"
+    ) or {}
+    return {
+        "mode": mode,
+        "label": AUTO_LABELS[mode],
+        "auto_download": st.get("auto_download", "0") == "1",
+        "pending": counts.get("pending") or 0,
+        "running": counts.get("running") or 0,
+    }
+
+
+def set_auto_mode(mode: str) -> str:
+    """Cambia el modo automático y devuelve un resumen para la UI."""
+    if mode not in db.AUTO_MODES:
+        raise ValueError(mode)
+    st = db.settings()
+    previo = db.auto_mode()
+    if mode == "stop":
+        if previo != "stop":
+            db.set_setting("auto_download_prev", st.get("auto_download", "0"))
+        db.set_setting("auto_download", "0")
+        db.set_setting("auto_mode", "stop")
+        pend, run = downloader.cancel_all(running=True)
+        resumen = (f"Auto parado: {pend} pendiente(s) y {run} en curso cancelados; "
+                   f"descarga automática desactivada.")
+        db.log(resumen, "warn")
+        return resumen
+    prev = st.get("auto_download_prev") or ""
+    if mode == "play" and prev in ("0", "1"):
+        db.set_setting("auto_download", prev)
+        db.set_setting("auto_download_prev", "")
+    db.set_setting("auto_mode", mode)
+    if mode == "pause":
+        resumen = "Auto pausado: sin escaneos ni encolados automáticos; la cola actual termina."
+    else:
+        auto = db.settings().get("auto_download", "0") == "1"
+        resumen = ("Auto activo: escaneo programado " +
+                   ("y descarga automática de capítulos nuevos." if auto
+                    else "sin descarga automática (actívala en Ajustes)."))
+    db.log(resumen, "info")
+    return resumen
 
 
 def aired_pending(limit: int = 1000) -> list[dict]:

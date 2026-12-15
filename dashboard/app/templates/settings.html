@@ -52,7 +52,9 @@
             <input class="form-check-input" type="checkbox" name="auto_download" id="autoDl" {{ "checked" if st.auto_download == "1" }}>
             <label class="form-check-label" for="autoDl">Descargar automáticamente los capítulos nuevos</label>
           </div>
-          <div class="hint">Si está activo, al detectar un capítulo nuevo lo encola. Si no, solo avisa (actividad / Telegram).</div>
+          <div class="hint">Si está activo, al detectar un capítulo nuevo lo encola. Si no, solo avisa (actividad / Telegram).
+            Solo actúa con Auto en <b>activo</b> (Biblioteca: ▶ Activo / ⏸ Pausa / ⏹ Parar).
+            Ahora: <b>{{ auto.label }}</b>.</div>
         </div>
 
         <div class="col-12">

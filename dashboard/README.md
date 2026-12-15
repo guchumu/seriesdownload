@@ -41,6 +41,12 @@ docker compose up -d
 5. **Semanal**: por defecto lunes a las 04:00 (Europe/Madrid). Se cambia en
    Ajustes con un cron de 5 campos. Cada pasada compara la lista remota con la
    base de datos y encola solo lo nuevo.
+6. **Control Auto** (Biblioteca y Panel): *▶ Activo* = cron + descarga
+   automática (si está marcada en Ajustes) · *⏸ Pausa* = sin escaneos ni
+   encolado automático, la cola actual termina · *⏹ Parar* = cancela la cola
+   (pendientes y en curso), pone `auto_download=0` y no descarga nada hasta
+   volver a Activo o Pausa. Se guarda en el ajuste `auto_mode`. En
+   instalaciones nuevas `auto_download` empieza desactivado.
 
 ## Cookies paso a paso
 

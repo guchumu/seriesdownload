@@ -6,6 +6,9 @@
   <a class="btn" href="/add">Añadir serie</a>
 </div>
 
+{% set next_back = "/library" %}
+{% include "_auto_control.html" %}
+
 {% if series %}
 <table>
   <thead>

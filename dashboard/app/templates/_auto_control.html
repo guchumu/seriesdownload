@@ -1,0 +1,41 @@
+{# Control de escaneo y auto-descarga. Necesita `auto` (service.auto_status) y `next_back`. #}
+{% set badge = {"play": "done", "pause": "downloading", "stop": "error"}[auto.mode] %}
+<div class="sd-card mb-3 sd-auto sd-auto-{{ auto.mode }}">
+  <div class="d-flex flex-wrap align-items-center gap-2" style="justify-content:space-between">
+    <div>
+      <div class="fw-semibold">
+        Auto: <span class="sd-badge {{ badge }}">{{ auto.label }}</span>
+        · cola: <b>{{ auto.pending }}</b> pendiente{{ "s" if auto.pending != 1 }}{% if auto.running %}, <b>{{ auto.running }}</b> en curso{% endif %}
+      </div>
+      <div class="text-secondary small mt-1">
+        {% if auto.mode == "play" %}
+          Escaneo programado: <b>{{ next_run or "sin programar" }}</b> ·
+          descarga automática de nuevos: <b>{{ "sí" if auto.auto_download else "no" }}</b>
+        {% elif auto.mode == "pause" %}
+          Sin escaneos programados ni encolado automático. Lo que ya está en la cola termina.
+        {% else %}
+          Nada se descarga: cola vaciada y descarga automática desactivada.
+          {% if auto.pending %}Los {{ auto.pending }} pendientes esperan hasta Play o Pausa.{% endif %}
+        {% endif %}
+      </div>
+    </div>
+    <div class="d-flex flex-wrap gap-1">
+      <form method="post" action="/library/auto/play" class="d-inline">
+        <input type="hidden" name="next" value="{{ next_back }}">
+        <button class="btn btn-sm {{ 'btn-success' if auto.mode == 'play' else 'btn-outline-secondary' }}"
+                title="Escaneo programado + descarga automática (según Ajustes)">▶ Activo</button>
+      </form>
+      <form method="post" action="/library/auto/pause" class="d-inline">
+        <input type="hidden" name="next" value="{{ next_back }}">
+        <button class="btn btn-sm {{ 'btn-warning' if auto.mode == 'pause' else 'btn-outline-secondary' }}"
+                title="No escanea ni encola nada nuevo; lo que ya está en la cola termina">⏸ Pausa</button>
+      </form>
+      <form method="post" action="/library/auto/stop" class="d-inline"
+            onsubmit="return confirm('Parar: cancela la cola (pendientes y en curso) y desactiva la descarga automática. ¿Seguro?')">
+        <input type="hidden" name="next" value="{{ next_back }}">
+        <button class="btn btn-sm {{ 'btn-danger' if auto.mode == 'stop' else 'btn-outline-danger' }}"
+                title="Cancela la cola y las descargas en curso; desactiva la descarga automática">⏹ Parar</button>
+      </form>
+    </div>
+  </div>
+</div>
