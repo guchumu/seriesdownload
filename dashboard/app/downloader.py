@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+import time
 import uuid
 from pathlib import Path
 
@@ -255,6 +256,7 @@ class Downloader:
         self.tasks: list[asyncio.Task] = []
         self.procs: dict[int, asyncio.subprocess.Process] = {}
         self.cancelled: set[int] = set()
+        self._progress_ts: dict[int, float] = {}
 
     async def start(self) -> None:
         # Jobs que quedaron a medias en un reinicio vuelven a la cola.
@@ -403,7 +405,7 @@ class Downloader:
         if job_id in self.cancelled:
             self._finish_cancel(job_id, ep_id)
             return
-        self._mark_done(job_id, ep_id, series, episode, final)
+        await self._mark_done(job_id, ep_id, series, episode, final)
 
     async def _ensure_h264_aac(self, job_id: int, path: Path) -> Path:
         """Deja el fichero en MP4 con vídeo H.264 y audio AAC (copia lo que ya cumple)."""
@@ -985,7 +987,7 @@ class Downloader:
                        "El archivo final no se decodifica bien (clave incorrecta).")
             return
 
-        self._mark_done(
+        await self._mark_done(
             job_id, ep_id, series, episode, final,
             extra=f" ({len(keys.keys)} clave(s) Widevine)",
         )
@@ -1107,7 +1109,7 @@ class Downloader:
             self._fail(job_id, ep_id, "El resultado no se decodifica (clave incorrecta).")
             return
 
-        self._mark_done(job_id, ep_id, series, episode, final)
+        await self._mark_done(job_id, ep_id, series, episode, final)
 
     def _norm_subs(self, files: list[Path]) -> list[Path]:
         """Renombra los subtítulos descargados según su contenido real."""
@@ -1234,7 +1236,7 @@ class Downloader:
             if path != contenedor:
                 _unlink(path)
 
-        self._mark_done(
+        await self._mark_done(
             job_id, ep_id, series, episode, contenedor,
             extra=f" (vídeo + {len(audios)} audio(s) + {len(subs)} subtítulo(s))",
         )
@@ -1393,19 +1395,28 @@ class Downloader:
                 speed = parts[0]
             if "ETA" in rest:
                 eta = rest.split("ETA", 1)[1].strip()
+        # yt-dlp --newline saca varias líneas por segundo; cada escritura en SQLite
+        # (con commit) bloquea el bucle de eventos, así que como mucho una por segundo.
+        ahora = time.monotonic()
+        if pct < 100 and ahora - self._progress_ts.get(job_id, 0.0) < 1.0:
+            return
+        self._progress_ts[job_id] = ahora
         db.x("UPDATE jobs SET progress=?, speed=?, eta=? WHERE id=?", (pct, speed, eta, job_id))
 
     def _push(self, job_id: int, line: str) -> None:
         db.x("UPDATE jobs SET log=? WHERE id=?", ("\n".join([line])[:2000], job_id))
 
-    def _mark_done(self, job_id: int, ep_id: int, series: dict, episode: dict,
-                   final: Path, extra: str = "") -> None:
+    async def _mark_done(self, job_id: int, ep_id: int, series: dict, episode: dict,
+                         final: Path, extra: str = "") -> None:
         """Marca descarga OK y, si hay export_dir, mueve a la carpeta compartida."""
-        final = relocate_download(final, series, episode)
+        # Mover a un share SMB/NFS copia el fichero entero: fuera del bucle de eventos
+        # o el panel deja de responder mientras dura la copia.
+        final = await asyncio.to_thread(relocate_download, final, series, episode)
         ref = store_file_ref(final)
+        size = await asyncio.to_thread(lambda: final.stat().st_size)
         db.x(
             "UPDATE episodes SET status='done', got=1, file=?, size=?, updated_at=? WHERE id=?",
-            (ref, final.stat().st_size, db.now(), ep_id),
+            (ref, size, db.now(), ep_id),
         )
         db.x(
             "UPDATE jobs SET status='done', progress=100, finished_at=?,"

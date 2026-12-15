@@ -4,8 +4,9 @@ import asyncio
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.interval import IntervalTrigger
 
-from . import db, service
+from . import db, novedades, service
 
 scheduler = AsyncIOScheduler()
 
@@ -41,6 +42,15 @@ def configure() -> None:
         check_all,
         _trigger(),
         id="check_all",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+    # Solo lectura de parrillas: va aparte del modo auto de Biblioteca.
+    scheduler.add_job(
+        novedades.calentar,
+        IntervalTrigger(minutes=5),
+        id="novedades_calentar",
         replace_existing=True,
         max_instances=1,
         coalesce=True,

@@ -73,6 +73,7 @@ CREATE TABLE IF NOT EXISTS events (
 
 CREATE INDEX IF NOT EXISTS idx_episodes_series ON episodes(series_id);
 CREATE INDEX IF NOT EXISTS idx_series_platform ON series(platform_key);
+CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
 
 -- Capturas obtenidas por el agente local (navegador con Widevine)
 CREATE TABLE IF NOT EXISTS captures (

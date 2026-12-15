@@ -294,14 +294,25 @@ def stats() -> dict:
     return s or {}
 
 
-def queue() -> list[dict]:
+def queue(per_status: int = -1) -> list[dict]:
+    """Trabajos en curso, pendientes y con error (como mucho `per_status` de cada).
+
+    Sin el log y con el error recortado: la cola se sondea cada 2 s y con miles de
+    pendientes la respuesta pasaba de 1 MB.
+    """
     return db.q(
-        "SELECT j.*, e.season, e.number, e.title AS episode_title, s.title AS series_title,"
-        " s.id AS series_id, p.name AS platform_name"
+        "SELECT * FROM ("
+        " SELECT j.id, j.episode_id, j.status, j.progress, j.speed, j.eta,"
+        " substr(coalesce(j.error,''),1,300) AS error, j.created_at, j.started_at, j.finished_at,"
+        " e.season, e.number, e.title AS episode_title, s.title AS series_title,"
+        " s.id AS series_id, p.name AS platform_name,"
+        " ROW_NUMBER() OVER (PARTITION BY j.status ORDER BY j.id) AS rn"
         " FROM jobs j JOIN episodes e ON e.id=j.episode_id JOIN series s ON s.id=e.series_id"
         " JOIN platforms p ON p.key=s.platform_key"
-        " WHERE j.status IN ('pending','running','error')"
-        " ORDER BY CASE j.status WHEN 'running' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, j.id"
+        " WHERE j.status IN ('pending','running','error'))"
+        " WHERE ? < 0 OR rn <= ?"
+        " ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, id",
+        (per_status, per_status),
     )
 
 

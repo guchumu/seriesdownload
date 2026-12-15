@@ -252,8 +252,14 @@ Fuentes (sin cookies):
 2. **RTVE Play API** — vídeos recientes con programa (filtra informativos puros).
 3. **TVmaze** `/schedule?country=ES` — parrilla con red (TVE, Antena 3, Cuatro…).
 
-Filtros ±1/3/7 días y por plataforma. Caché 30 min. Desde cada tarjeta se puede
-abrir o **Añadir serie** si hay URL de ficha.
+Filtros ±1/3/7 días y por plataforma. Desde cada tarjeta se puede abrir o
+**Añadir serie** si hay URL de ficha.
+
+Las fuentes se piden en paralelo y en segundo plano: el rango ±3 se calienta al
+arrancar y cada 5 min (mientras alguien haya mirado Novedades en las últimas 3 h).
+La página sirve siempre lo guardado al momento (aunque tenga más de 15 min) y lo
+refresca detrás; ±1 sale del mismo ±3. Solo en frío (p. ej. ±7 por primera vez)
+muestra «Descargando parrillas…» y se recarga sola. Tiempos por fuente en /debug.
 
 ### Alta automática: pega el enlace
 

@@ -9,6 +9,7 @@ from pathlib import Path
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, File, Request, UploadFile
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse,
                                RedirectResponse)
 from fastapi.staticfiles import StaticFiles
@@ -26,7 +27,7 @@ from . import router
 from . import db, notify, plugins, scheduler, service
 from .downloader import downloader
 
-APP_VERSION = "2026-12-15.13"
+APP_VERSION = "2026-12-15.14"
 
 # Sirve para saber exactamente qué código corre en el contenedor, sin depender
 # del número de versión (que se olvida de subir).
@@ -41,6 +42,7 @@ FEATURES = [
     "novedades_peliculas",  # películas (CINE U7D, EPG, RTVE) en Novedades
     "h264_aac",           # yt-dlp prioriza H.264+AAC y convierte si hace falta
     "auto_mode",          # play/pausa/parar de escaneo y auto-descarga en Biblioteca
+    "novedades_rapidas",  # Novedades en caché caliente + fuentes en paralelo, gzip
 ]
 
 BASE = Path(__file__).resolve().parent
@@ -69,14 +71,28 @@ async def lifespan(app: FastAPI):
     db.init()
     await downloader.start()
     scheduler.configure()
+    novedades_mod.calentar(arranque=True)
     applog.log("info", f"SerieDash {APP_VERSION} arrancado")
     db.log("Dashboard iniciado")
     yield
     await downloader.stop()
 
 
+class CachedStatic(StaticFiles):
+    """Con ?v= (o vendor) el navegador no vuelve a preguntar; el resto revalida por ETag."""
+
+    def file_response(self, full_path, stat_result, scope, status_code=200):
+        resp = super().file_response(full_path, stat_result, scope, status_code)
+        if b"v=" in (scope.get("query_string") or b"") or "/vendor/" in scope.get("path", ""):
+            resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        else:
+            resp.headers["Cache-Control"] = "no-cache"
+        return resp
+
+
 app = FastAPI(title="SerieDash", lifespan=lifespan)
-app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
+app.add_middleware(GZipMiddleware, minimum_size=1024)
+app.mount("/static", CachedStatic(directory=BASE / "static"), name="static")
 templates = Jinja2Templates(directory=str(BASE / "templates"))
 
 
@@ -110,7 +126,7 @@ async def dashboard(request: Request):
         request,
         "dashboard.html",
         series=service.list_series()[:6],
-        queue=service.queue()[:8],
+        queue=service.queue(8)[:8],
         events=service.recent_events(),
     )
 
@@ -323,14 +339,22 @@ async def check_all_now():
     return back("/", msg="Comprobando todas las series en segundo plano")
 
 
+QUEUE_MAX = 200  # filas por estado en /queue y /api/queue
+
+
 @app.get("/queue", response_class=HTMLResponse)
 async def queue_page(request: Request):
-    return render(request, "queue.html", queue=service.queue())
+    return render(request, "queue.html", queue=service.queue(QUEUE_MAX))
 
 
 @app.get("/api/queue")
-async def api_queue():
-    return JSONResponse({"jobs": service.queue(), "stats": service.stats()})
+async def api_queue(limit: int = QUEUE_MAX):
+    """`limit` < QUEUE_MAX: solo las primeras filas (el panel pide 8)."""
+    limit = max(1, min(QUEUE_MAX, limit))
+    jobs = service.queue(limit)
+    if limit < QUEUE_MAX:
+        jobs = jobs[:limit]
+    return JSONResponse({"jobs": jobs, "stats": service.stats()})
 
 
 # Raíces típicas donde se montan shares (Docker, Synology, QNAP, Unraid, macOS).
@@ -1092,12 +1116,18 @@ def _mark_got(ids: list[int], got: int) -> None:
             db.x("UPDATE episodes SET got=0, updated_at=? WHERE id=?", (db.now(), eid))
 
 
+NOVEDADES_ESPERA = 2.5  # segundos que /novedades espera en frío antes de salir sin datos
+
+
 @app.get("/novedades", response_class=HTMLResponse)
 async def novedades_page(request: Request, dias: int = 3, plataforma: str = "",
                          canal: str = "", tipo: str = ""):
     dias = max(0, min(7, dias))
-    items = await asyncio.to_thread(novedades_mod.novedades, -dias, dias)
-    items = [n for n in items if n.plataforma in db.FOCO_KEYS]
+    # Con caché (aunque esté caducada) responde al momento; en frío espera poco y,
+    # si las fuentes tardan más, la página sale ya y se recarga sola al terminar.
+    items = await asyncio.to_thread(novedades_mod.novedades, -dias, dias, NOVEDADES_ESPERA)
+    cargando = items is None
+    items = [n for n in items or [] if n.plataforma in db.FOCO_KEYS]
     canales = novedades_mod.canales_disponibles(items)
     if canal:
         items = [n for n in items if (n.canal or "").lower() == canal.lower()]
@@ -1129,7 +1159,14 @@ async def novedades_page(request: Request, dias: int = 3, plataforma: str = "",
     )
     return render(request, "novedades.html", items=items, dias=dias,
                   plataforma=plataforma, canal=canal, canales=canales, tipo=tipo,
-                  recientes=recientes, nombres=dict(novedades_mod.NOMBRES_FOCO))
+                  recientes=recientes, nombres=dict(novedades_mod.NOMBRES_FOCO),
+                  cargando=cargando)
+
+
+@app.get("/api/novedades/estado")
+async def novedades_estado(dias: int = 3):
+    dias = max(0, min(7, dias))
+    return {"listo": novedades_mod.listo(-dias, dias)}
 
 
 @app.post("/novedades/descargar")

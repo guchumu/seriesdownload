@@ -38,6 +38,8 @@ def conn() -> sqlite3.Connection:
     c = sqlite3.connect(DB_PATH, timeout=30)
     c.row_factory = sqlite3.Row
     c.execute("PRAGMA journal_mode=WAL")
+    # En WAL, NORMAL no arriesga la BD y evita un fsync por cada commit (NAS lentos).
+    c.execute("PRAGMA synchronous=NORMAL")
     c.execute("PRAGMA foreign_keys=ON")
     return c
 

@@ -33,7 +33,23 @@
 <p class="hint mb-3">Atresplayer U7D, Mitele (Telecinco/Cuatro…), RTVE. Misma serie = una tarjeta (días agrupados). Filtra por canal para laSexta, Telecinco, etc.
 Las películas llevan la etiqueta «Película»: «Descargar» las da de alta como ficha de un solo vídeo y las encola. Las descargas salen en MP4 H.264 + AAC.</p>
 
-{% if items %}
+{% if cargando %}
+<div class="empty" id="nov-cargando">Descargando parrillas (Atresplayer, Movistar+, RTVE)… la página se actualizará sola.</div>
+<script>
+(function () {
+  let intentos = 0;
+  async function mirar() {
+    intentos += 1;
+    try {
+      const r = await fetch("/api/novedades/estado?dias={{ dias }}");
+      if ((await r.json()).listo) { location.reload(); return; }
+    } catch (e) { /* reintenta */ }
+    if (intentos < 60) setTimeout(mirar, 1500);
+  }
+  setTimeout(mirar, 1500);
+})();
+</script>
+{% elif items %}
 <div class="novedades">
   {% for n in items %}
     <div class="nov">

@@ -11,17 +11,20 @@ Foco: Atresplayer / RTVE / Mitele. Incluye series y películas (`tipo`).
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import re
 import threading
 import time
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from urllib.parse import urljoin, quote
 from zoneinfo import ZoneInfo
 
 import httpx
 
+from . import applog
 from .plugins.atresplayer import clean_cine_title
 
 TZ_ES = ZoneInfo("Europe/Madrid")
@@ -37,7 +40,11 @@ MOVISTAR_EPG = (
 )
 UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
       "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36")
-CACHE_TTL = 900  # 15 min
+CACHE_TTL = 900  # 15 min: pasado esto se sirve lo guardado y se refresca detrás
+CACHE_MAX_STALE = 24 * 3600  # más viejo que esto no se enseña
+WARM_IDLE = 3 * 3600  # el calentado periódico solo sigue si alguien miró hace poco
+HTTP_TIMEOUT = httpx.Timeout(12.0, connect=6.0)
+HTTP_WORKERS = 8
 
 PLATAFORMAS: dict[str, str] = {
     "antena 3": "atresplayer",
@@ -151,7 +158,18 @@ class Novedad:
     tipo: str = "serie"  # serie | pelicula
 
 
-_cache: dict[str, tuple[float, list[Novedad]]] = {}
+@dataclass
+class _Entrada:
+    dia: str          # fecha (hoy) con la que se pidió
+    ts: float         # cuándo se descargó
+    crudos: list[Novedad]
+    agrupados: dict[tuple[int, int], list[Novedad]] = field(default_factory=dict)
+
+
+# Clave (desde, hasta) relativa a hoy → descarga en crudo (sin agrupar).
+_cache: dict[tuple[int, int], _Entrada] = {}
+_en_curso: dict[tuple[int, int], threading.Event] = {}
+_ultimo_uso: dict[tuple[int, int], float] = {}
 _lock = threading.Lock()
 
 
@@ -279,7 +297,9 @@ def _paginas_fila(client: httpx.Client, href: str, max_pages: int = 3) -> list[d
     for page_n in range(max_pages):
         try:
             data = client.get(href, params={"size": 40, "page": page_n}).json()
-        except httpx.HTTPError:
+        except (httpx.HTTPError, ValueError):
+            break
+        if not isinstance(data, dict):
             break
         lote = data.get("itemRows") or []
         items.extend(lote)
@@ -288,23 +308,45 @@ def _paginas_fila(client: httpx.Client, href: str, max_pages: int = 3) -> list[d
     return items
 
 
-def _atres_u7d(desde: dt.date, hasta: dt.date, timeout: float = 30.0) -> list[Novedad]:
-    """U7D por canal: filas diarias (cubre laSexta/A3…) + últimas emisiones + cine."""
+def _hrefs_canal(page: dict, desde: dt.date, hasta: dt.date) -> list[str]:
+    hrefs: list[str] = [h for _d, h in _filas_dia(page, desde, hasta)]
+    if hrefs:
+        return hrefs
+    # Fallback: «Últimas emisiones | Canal»
+    for row in page.get("rows") or []:
+        titulo = (row.get("title") or "").lower()
+        if "últimas emisiones" in titulo or "ultimas emisiones" in titulo:
+            if "cine" in titulo or "otros canales" in titulo:
+                continue
+            if row.get("href"):
+                return [row["href"]]
+    return []
+
+
+def _atres_u7d(desde: dt.date, hasta: dt.date,
+               timeout: httpx.Timeout = HTTP_TIMEOUT) -> list[Novedad]:
+    """U7D por canal: filas diarias (cubre laSexta/A3…) + últimas emisiones + cine.
+
+    Las páginas de canal y las filas diarias se piden en paralelo (~30 peticiones).
+    """
     salida: list[Novedad] = []
     headers = {"User-Agent": UA, "Accept": "application/json"}
     try:
-        with httpx.Client(timeout=timeout, headers=headers, follow_redirects=True) as client:
+        with httpx.Client(timeout=timeout, headers=headers, follow_redirects=True) as client, \
+                ThreadPoolExecutor(max_workers=HTTP_WORKERS) as pool:
             info = client.get(f"{ATRES_API}/client/v1/info/u7d/").json()
-            canales = [c for c in info if (c.get("title") or "").lower() != "todos"]
-            paginas: list[tuple[str, dict]] = []
-            for canal_info in canales:
+            canales = [c for c in info if (c.get("title") or "").lower() != "todos"
+                       and "premium" not in (c.get("title") or "").lower()]
+
+            def pagina(canal_info: dict) -> tuple[str, dict] | None:
                 canal = (canal_info.get("title") or "Atresplayer").strip()
-                if "premium" in canal.lower():
-                    continue
                 try:
-                    paginas.append((canal, client.get(canal_info["link"]["href"]).json()))
+                    page = client.get(canal_info["link"]["href"]).json()
                 except (httpx.HTTPError, KeyError, TypeError, ValueError):
-                    continue
+                    return None
+                return (canal, page) if isinstance(page, dict) else None
+
+            paginas = [p for p in pool.map(pagina, canales) if p]
 
             # «Últimas emisiones cine» es común a todos los canales y trae las películas
             # aunque no lleven el prefijo «CINE:» (Ballerina, MULTICINE:…, EL TAQUILLAZO:…).
@@ -313,7 +355,13 @@ def _atres_u7d(desde: dt.date, hasta: dt.date, timeout: float = 30.0) -> list[No
                  if "emisiones cine" in (row.get("title") or "").lower() and row.get("href")),
                 "",
             )
-            cine_items = _paginas_fila(client, cine_href) if cine_href else []
+            filas = [(canal, href) for canal, page in paginas
+                     for href in _hrefs_canal(page, desde, hasta)]
+            fut_cine = pool.submit(_paginas_fila, client, cine_href) if cine_href else None
+            # hasta ~120 ítems/canal/día
+            fut_filas = [pool.submit(_paginas_fila, client, href) for _c, href in filas]
+
+            cine_items = fut_cine.result() if fut_cine else []
             cine_ids = {it.get("contentId") for it in cine_items if it.get("contentId")}
             por_slug = {_norm(c).replace(" ", ""): c for c, _p in paginas}
             vistos: set[str] = set()
@@ -329,33 +377,20 @@ def _atres_u7d(desde: dt.date, hasta: dt.date, timeout: float = 30.0) -> list[No
                 if nov:
                     salida.append(nov)
 
-            for canal, page in paginas:
-                hrefs: list[str] = [h for _d, h in _filas_dia(page, desde, hasta)]
-                # Fallback: «Últimas emisiones | Canal»
-                if not hrefs:
-                    for row in page.get("rows") or []:
-                        titulo = (row.get("title") or "").lower()
-                        if "últimas emisiones" in titulo or "ultimas emisiones" in titulo:
-                            if "cine" in titulo or "otros canales" in titulo:
-                                continue
-                            if row.get("href"):
-                                hrefs.append(row["href"])
-                                break
-
-                for href in hrefs:
-                    for item in _paginas_fila(client, href):  # hasta ~120 ítems/canal/día
-                        cid = item.get("contentId") or ""
-                        if cid and cid in vistos:
-                            continue
-                        nov = _item_atres(item, canal, desde, hasta, cine_ids)
-                        if nov:
-                            salida.append(nov)
+            for (canal, _href), fut in zip(filas, fut_filas):
+                for item in fut.result():
+                    cid = item.get("contentId") or ""
+                    if cid and cid in vistos:
+                        continue
+                    nov = _item_atres(item, canal, desde, hasta, cine_ids)
+                    if nov:
+                        salida.append(nov)
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
         return salida
     return salida
 
 
-def _tvmaze_es(fecha: dt.date, timeout: float = 20.0) -> list[Novedad]:
+def _tvmaze_es(fecha: dt.date, timeout: httpx.Timeout = HTTP_TIMEOUT) -> list[Novedad]:
     try:
         with httpx.Client(timeout=timeout, headers={"User-Agent": UA}) as client:
             resp = client.get(TVMAZE_SCHEDULE, params={"country": "ES", "date": fecha.isoformat()})
@@ -427,12 +462,14 @@ def _rtve_items(client: httpx.Client, size: int, **extra) -> list[dict]:
         return []
 
 
-def _rtve_recientes(desde: dt.date, hasta: dt.date, timeout: float = 25.0) -> list[Novedad]:
+def _rtve_recientes(desde: dt.date, hasta: dt.date,
+                    timeout: httpx.Timeout = HTTP_TIMEOUT) -> list[Novedad]:
     salida: list[Novedad] = []
-    with httpx.Client(timeout=timeout, headers={"User-Agent": UA}, follow_redirects=True) as client:
-        items = _rtve_items(client, 80)
+    with httpx.Client(timeout=timeout, headers={"User-Agent": UA}, follow_redirects=True) as client, \
+            ThreadPoolExecutor(max_workers=2) as pool:
         # Las películas se pierden entre clips: pedirlas aparte (subType «Película»).
-        items += _rtve_items(client, 40, subType=RTVE_PELICULA_SUBTYPE)
+        fut_pelis = pool.submit(_rtve_items, client, 40, subType=RTVE_PELICULA_SUBTYPE)
+        items = _rtve_items(client, 80) + fut_pelis.result()
 
     vistos: set[str] = set()
     for it in items:
@@ -519,8 +556,94 @@ def _es_pelicula_epg(ev: dict) -> bool:
     return bool(GENEROS_CINE.search(ev.get("GeneroComAntena") or ""))
 
 
-def _movistar_epg(desde: dt.date, hasta: dt.date, timeout: float = 30.0) -> list[Novedad]:
-    """Parrilla Mediaset (y laSexta) vía EPG Movistar+ — sin cookies."""
+def _eventos_movistar(eventos: list, canal: str, plataforma: str,
+                      desde: dt.date, hasta: dt.date) -> list[Novedad]:
+    salida: list[Novedad] = []
+    for ev in eventos:
+        serie = (
+            (ev.get("TituloSerie") or "").strip()
+            or (ev.get("Titulo") or "").strip()
+        )
+        if not serie:
+            continue
+        # Huecos de parrilla «Cine» / «BE MAD» sin ficha real.
+        if _norm(serie) in ("cine", _norm(canal)):
+            continue
+        pelicula = _es_pelicula_epg(ev)
+        ruido = RUIDO_VENTA if pelicula else RUIDO
+        if ruido.search(serie) or ruido.search(ev.get("Titulo") or ""):
+            continue
+        fecha_txt = (ev.get("FechaEmision") or "").strip()
+        if not fecha_txt:
+            start_ms = ev.get("FechaHoraInicio")
+            try:
+                when = dt.datetime.fromtimestamp(int(start_ms) / 1000, tz=dt.timezone.utc)
+                fecha_txt = when.astimezone(TZ_ES).date().isoformat()
+            except (TypeError, ValueError, OSError):
+                continue
+        try:
+            fecha = dt.date.fromisoformat(fecha_txt[:10])
+        except ValueError:
+            continue
+        if fecha < desde or fecha > hasta:
+            continue
+        temp_txt = f"{ev.get('Temporada') or ''} {ev.get('TituloEpisodio') or ''} {ev.get('TituloHorLinea2') or ''}"
+        cap_bits = []
+        if pelicula:
+            temporada, numero = 0, 0
+            if ev.get("Estreno"):
+                cap_bits.append("Estreno")
+            genero = (ev.get("GeneroComAntena") or "").strip()
+            if genero:
+                cap_bits.append(genero)
+        else:
+            temporada, numero = _parse_ep(temp_txt)
+            if not temporada:
+                temporada, numero = _parse_ep(serie)
+        if temporada or numero:
+            if temporada and numero:
+                cap_bits.append(f"T{temporada:02d}E{numero:02d}")
+            elif temporada:
+                cap_bits.append(f"T{temporada:02d}")
+            elif numero:
+                cap_bits.append(f"E{numero:02d}")
+        epi = (ev.get("TituloEpisodio") or "").strip().strip('"')
+        if epi and epi.lower() not in serie.lower():
+            cap_bits.append(epi)
+        try:
+            start_ms = int(ev.get("FechaHoraInicio") or 0)
+            hora = dt.datetime.fromtimestamp(start_ms / 1000, tz=dt.timezone.utc)
+            cap_bits.append(hora.astimezone(TZ_ES).strftime("%H:%M"))
+        except (TypeError, ValueError, OSError):
+            pass
+        poster = (ev.get("Imagen") or "").strip()
+        if not poster:
+            for im in ev.get("Imagenes") or []:
+                if isinstance(im, dict) and im.get("uri"):
+                    poster = im["uri"]
+                    break
+        salida.append(Novedad(
+            fecha=fecha.isoformat(),
+            serie=serie,
+            capitulo=" · ".join(cap_bits) or "Emisión",
+            temporada=temporada,
+            numero=numero,
+            plataforma=plataforma,
+            canal=canal,
+            poster=poster,
+            url=_mitele_busqueda(serie) if plataforma == "mitele" else "",
+            fuente="movistar-epg",
+            tipo="pelicula" if pelicula else "serie",
+        ))
+    return salida
+
+
+def _movistar_epg(desde: dt.date, hasta: dt.date,
+                  timeout: httpx.Timeout = HTTP_TIMEOUT) -> list[Novedad]:
+    """Parrilla Mediaset (y laSexta) vía EPG Movistar+ — sin cookies.
+
+    Cada canal trae ~0,5-2,7 MB de JSON por semana: se piden todos a la vez.
+    """
     span = max(1, (hasta - desde).days + 1)
     from_ts = dt.datetime.combine(desde, dt.time.min, tzinfo=TZ_ES).strftime("%Y-%m-%dT%H:%M:%S")
     headers = {
@@ -529,101 +652,30 @@ def _movistar_epg(desde: dt.date, hasta: dt.date, timeout: float = 30.0) -> list
         "Accept-Language": "es-ES,es;q=0.9",
         "Referer": "https://www.movistarplus.es/programacion-tv",
     }
+
+    def canal_epg(client: httpx.Client, channel: str, canal: str, plataforma: str) -> list[Novedad]:
+        url = MOVISTAR_EPG.format(from_ts=from_ts, span=span, channel=channel)
+        try:
+            resp = client.get(url)
+            if resp.status_code >= 400:
+                return []
+            eventos = resp.json()
+        except (httpx.HTTPError, ValueError):
+            return []
+        if not isinstance(eventos, list):
+            return []
+        try:
+            return _eventos_movistar(eventos, canal, plataforma, desde, hasta)
+        except (ValueError, TypeError, AttributeError):
+            return []
+
     salida: list[Novedad] = []
-    try:
-        with httpx.Client(timeout=timeout, headers=headers, follow_redirects=True) as client:
-            for channel, (canal, plataforma) in MOVISTAR_CANALES.items():
-                url = MOVISTAR_EPG.format(from_ts=from_ts, span=span, channel=channel)
-                try:
-                    resp = client.get(url)
-                except httpx.HTTPError:
-                    continue
-                if resp.status_code >= 400:
-                    continue
-                try:
-                    eventos = resp.json()
-                except ValueError:
-                    continue
-                if not isinstance(eventos, list):
-                    continue
-                for ev in eventos:
-                    serie = (
-                        (ev.get("TituloSerie") or "").strip()
-                        or (ev.get("Titulo") or "").strip()
-                    )
-                    if not serie:
-                        continue
-                    # Huecos de parrilla «Cine» / «BE MAD» sin ficha real.
-                    if _norm(serie) in ("cine", _norm(canal)):
-                        continue
-                    pelicula = _es_pelicula_epg(ev)
-                    ruido = RUIDO_VENTA if pelicula else RUIDO
-                    if ruido.search(serie) or ruido.search(ev.get("Titulo") or ""):
-                        continue
-                    fecha_txt = (ev.get("FechaEmision") or "").strip()
-                    if not fecha_txt:
-                        start_ms = ev.get("FechaHoraInicio")
-                        try:
-                            when = dt.datetime.fromtimestamp(int(start_ms) / 1000, tz=dt.timezone.utc)
-                            fecha_txt = when.astimezone(TZ_ES).date().isoformat()
-                        except (TypeError, ValueError, OSError):
-                            continue
-                    try:
-                        fecha = dt.date.fromisoformat(fecha_txt[:10])
-                    except ValueError:
-                        continue
-                    if fecha < desde or fecha > hasta:
-                        continue
-                    temp_txt = f"{ev.get('Temporada') or ''} {ev.get('TituloEpisodio') or ''} {ev.get('TituloHorLinea2') or ''}"
-                    cap_bits = []
-                    if pelicula:
-                        temporada, numero = 0, 0
-                        if ev.get("Estreno"):
-                            cap_bits.append("Estreno")
-                        genero = (ev.get("GeneroComAntena") or "").strip()
-                        if genero:
-                            cap_bits.append(genero)
-                    else:
-                        temporada, numero = _parse_ep(temp_txt)
-                        if not temporada:
-                            temporada, numero = _parse_ep(serie)
-                    if temporada or numero:
-                        if temporada and numero:
-                            cap_bits.append(f"T{temporada:02d}E{numero:02d}")
-                        elif temporada:
-                            cap_bits.append(f"T{temporada:02d}")
-                        elif numero:
-                            cap_bits.append(f"E{numero:02d}")
-                    epi = (ev.get("TituloEpisodio") or "").strip().strip('"')
-                    if epi and epi.lower() not in serie.lower():
-                        cap_bits.append(epi)
-                    try:
-                        start_ms = int(ev.get("FechaHoraInicio") or 0)
-                        hora = dt.datetime.fromtimestamp(start_ms / 1000, tz=dt.timezone.utc)
-                        cap_bits.append(hora.astimezone(TZ_ES).strftime("%H:%M"))
-                    except (TypeError, ValueError, OSError):
-                        pass
-                    poster = (ev.get("Imagen") or "").strip()
-                    if not poster:
-                        for im in ev.get("Imagenes") or []:
-                            if isinstance(im, dict) and im.get("uri"):
-                                poster = im["uri"]
-                                break
-                    salida.append(Novedad(
-                        fecha=fecha.isoformat(),
-                        serie=serie,
-                        capitulo=" · ".join(cap_bits) or "Emisión",
-                        temporada=temporada,
-                        numero=numero,
-                        plataforma=plataforma,
-                        canal=canal,
-                        poster=poster,
-                        url=_mitele_busqueda(serie) if plataforma == "mitele" else "",
-                        fuente="movistar-epg",
-                        tipo="pelicula" if pelicula else "serie",
-                    ))
-    except (httpx.HTTPError, ValueError, TypeError):
-        return salida
+    with httpx.Client(timeout=timeout, headers=headers, follow_redirects=True) as client, \
+            ThreadPoolExecutor(max_workers=len(MOVISTAR_CANALES)) as pool:
+        futs = [pool.submit(canal_epg, client, channel, canal, plataforma)
+                for channel, (canal, plataforma) in MOVISTAR_CANALES.items()]
+        for fut in futs:
+            salida.extend(fut.result())
     return salida
 
 
@@ -715,26 +767,148 @@ def canales_disponibles(items: list[Novedad]) -> list[str]:
     return vistos
 
 
-def novedades(desde: int = -3, hasta: int = 3) -> list[Novedad]:
-    """Emisiones entre hoy+desde y hoy+hasta (días). Cacheado."""
-    hoy = dt.date.today()
-    clave = f"es4:{desde}:{hasta}:{hoy.isoformat()}"
-    with _lock:
-        guardado = _cache.get(clave)
-        if guardado and time.time() - guardado[0] < CACHE_TTL:
-            return guardado[1]
+def _copia(n: Novedad) -> Novedad:
+    return dataclasses.replace(n, fechas=list(n.fechas))
 
+
+def _descargar(desde: int, hasta: int) -> tuple[str, list[Novedad]]:
+    """Todas las fuentes a la vez; devuelve (hoy, emisiones sin agrupar)."""
+    hoy = dt.date.today()
     d0 = hoy + dt.timedelta(days=desde)
     d1 = hoy + dt.timedelta(days=hasta)
+    tareas: list[tuple[str, object, tuple]] = [
+        ("atresplayer", _atres_u7d, (d0, d1)),
+        ("movistar", _movistar_epg, (d0, d1)),
+        ("rtve", _rtve_recientes, (d0, d1)),
+    ]
+    tareas += [("tvmaze", _tvmaze_es, (hoy + dt.timedelta(days=delta),))
+               for delta in range(desde, hasta + 1)]
+    tiempos: dict[str, float] = {}
 
-    items: list[Novedad] = []
-    items.extend(_atres_u7d(d0, d1))
-    items.extend(_movistar_epg(d0, d1))
-    items.extend(_rtve_recientes(d0, d1))
-    for delta in range(desde, hasta + 1):
-        items.extend(_tvmaze_es(hoy + dt.timedelta(days=delta)))
+    def medir(nombre: str, fn, args: tuple) -> list[Novedad]:
+        t0 = time.monotonic()
+        try:
+            return fn(*args)
+        except Exception as exc:  # noqa: BLE001 - una fuente caída no tumba el resto
+            applog.log("warn", f"Novedades: {nombre} falló ({type(exc).__name__}: {exc})")
+            return []
+        finally:
+            tiempos[nombre] = max(tiempos.get(nombre, 0.0), time.monotonic() - t0)
 
-    resultado = _agrupar(items, hoy.isoformat())
+    t0 = time.monotonic()
+    with ThreadPoolExecutor(max_workers=len(tareas)) as pool:
+        futs = [pool.submit(medir, nombre, fn, args) for nombre, fn, args in tareas]
+        items = [n for fut in futs for n in fut.result()]
+    detalle = ", ".join(f"{k} {v:.1f}s" for k, v in tiempos.items())
+    applog.log("info", f"Novedades {desde:+d}/{hasta:+d}: {len(items)} emisiones en "
+                       f"{time.monotonic() - t0:.1f}s ({detalle})")
+    return hoy.isoformat(), items
+
+
+def _elegir(desde: int, hasta: int, hoy: str, ahora: float) -> tuple[tuple[int, int], _Entrada] | None:
+    """Entrada que cubre el rango: cualquier rango mayor de hoy (la más reciente) o el mismo de ayer."""
+    cubren = [(k, e) for k, e in _cache.items()
+              if e.dia == hoy and k[0] <= desde and k[1] >= hasta]
+    if cubren:
+        return max(cubren, key=lambda ke: ke[1].ts)
+    exacta = _cache.get((desde, hasta))
+    if exacta and ahora - exacta.ts < CACHE_MAX_STALE:
+        return (desde, hasta), exacta
+    return None
+
+
+def _lanzar(clave: tuple[int, int]) -> threading.Event:
+    """Descarga en segundo plano (una sola a la vez por rango)."""
     with _lock:
-        _cache[clave] = (time.time(), resultado)
-    return resultado
+        ev = _en_curso.get(clave)
+        if ev:
+            return ev
+        ev = threading.Event()
+        _en_curso[clave] = ev
+
+    def correr() -> None:
+        try:
+            dia, crudos = _descargar(*clave)
+            with _lock:
+                _cache[clave] = _Entrada(dia=dia, ts=time.time(), crudos=crudos)
+        except Exception as exc:  # noqa: BLE001
+            applog.log("error", f"Novedades {clave}: {type(exc).__name__}: {exc}")
+        finally:
+            with _lock:
+                _en_curso.pop(clave, None)
+            ev.set()
+
+    threading.Thread(target=correr, name=f"novedades{clave}", daemon=True).start()
+    return ev
+
+
+def _servir(desde: int, hasta: int, refrescar: bool = True) -> list[Novedad] | None:
+    hoy = dt.date.today().isoformat()
+    ahora = time.time()
+    with _lock:
+        hallado = _elegir(desde, hasta, hoy, ahora)
+        if not hallado:
+            return None
+        clave_e, entrada = hallado
+        grupo = entrada.agrupados.get((desde, hasta, hoy))
+    if grupo is None:
+        base = dt.date.fromisoformat(entrada.dia)
+        d0 = (base + dt.timedelta(days=desde)).isoformat()
+        d1 = (base + dt.timedelta(days=hasta)).isoformat()
+        grupo = _agrupar([_copia(n) for n in entrada.crudos if d0 <= n.fecha <= d1], hoy)
+        with _lock:
+            entrada.agrupados[(desde, hasta, hoy)] = grupo
+    if refrescar and (entrada.dia != hoy or ahora - entrada.ts > CACHE_TTL):
+        _lanzar(clave_e)
+    return [_copia(n) for n in grupo]
+
+
+def novedades(desde: int = -3, hasta: int = 3,
+              espera: float | None = None) -> list[Novedad] | None:
+    """Emisiones entre hoy+desde y hoy+hasta (días).
+
+    Si hay algo guardado se devuelve al momento (aunque esté caducado: se refresca
+    detrás). Sin nada guardado se descarga; `espera` limita cuántos segundos se
+    bloquea y, si se agota, devuelve None (la descarga sigue en segundo plano).
+    """
+    with _lock:
+        _ultimo_uso[(desde, hasta)] = time.time()
+    res = _servir(desde, hasta)
+    if res is not None:
+        return res
+    ev = _lanzar((desde, hasta))
+    ev.wait(espera if espera is not None else 180)
+    res = _servir(desde, hasta, refrescar=False)
+    if res is None and espera is None:
+        return []
+    return res
+
+
+def listo(desde: int, hasta: int) -> bool:
+    with _lock:
+        return _elegir(desde, hasta, dt.date.today().isoformat(), time.time()) is not None
+
+
+def calentar(arranque: bool = False) -> None:
+    """Refresca en segundo plano los rangos usados hace poco (y el de por defecto).
+
+    Pensado para el arranque y para una tarea periódica: así abrir Novedades no
+    espera nunca a Atresplayer/Movistar/RTVE.
+    """
+    hoy = dt.date.today().isoformat()
+    ahora = time.time()
+    with _lock:
+        claves = {k for k, t in _ultimo_uso.items() if ahora - t < WARM_IDLE}
+        if arranque or ahora - _ultimo_uso.get((-3, 3), 0) < WARM_IDLE:
+            claves.add((-3, 3))
+        # Un rango dentro de otro que también se calienta sale de ese.
+        claves = {k for k in claves
+                  if not any(o != k and o[0] <= k[0] and o[1] >= k[1] for o in claves)}
+        pendientes = []
+        for k in sorted(claves):
+            e = _cache.get(k)
+            if e and e.dia == hoy and ahora - e.ts < CACHE_TTL - 60:
+                continue
+            pendientes.append(k)
+    for k in pendientes:
+        _lanzar(k)

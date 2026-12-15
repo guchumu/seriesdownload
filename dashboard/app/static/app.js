@@ -1,6 +1,9 @@
 (function () {
   const rows = document.getElementById("jobs-body");
   const summary = document.getElementById("queue-summary");
+  // Solo el panel y la cola muestran la cola: el resto de páginas no sondea.
+  if (!rows && !summary) return;
+  const url = location.pathname === "/" ? "/api/queue?limit=8" : "/api/queue";
 
   const badge = (s) => `<span class="sd-badge ${s}">${s}</span>`;
 
@@ -27,8 +30,9 @@
   }
 
   async function tick() {
+    if (document.hidden) return;
     try {
-      const r = await fetch("/api/queue");
+      const r = await fetch(url);
       const data = await r.json();
       if (rows) {
         rows.innerHTML = data.jobs.map((j) => `<tr>${fmt(j)}</tr>`).join("") ||
@@ -44,6 +48,7 @@
 
   tick();
   setInterval(tick, 2000);
+  document.addEventListener("visibilitychange", tick);
 })();
 
 document.addEventListener("click", async (ev) => {
