@@ -96,19 +96,18 @@ Ajustes → *Notificaciones Telegram*: token del bot y chat ID. El cron envía u
 mensaje con la lista de capítulos nuevos de cada serie (también de las de solo
 seguimiento como Netflix o Disney+). Hay botón de prueba.
 
-## Plataformas
+## Plataformas (foco)
 
-| Plataforma | Modo | Qué hace |
+SerieDash está centrado en televisión española en abierto / catch-up:
+
+| Plataforma | Canales típicos | Descarga |
 |---|---|---|
-| Atresplayer | descarga | API pública + cookies para resolver el HLS |
-| RTVE Play | descarga | yt-dlp enumera el programa y descarga |
-| Mitele | descarga | vía yt-dlp (pega la URL del capítulo o del programa) |
-| Netflix, Disney+, Max, Amazon Prime Video, Apple TV+, Filmin, Movistar Plus+, SkyShowtime | seguimiento | metadatos y fechas vía TVmaze; **no descarga** |
+| **Atresplayer** | Antena 3, laSexta, Neox, Nova, Mega, Atreseries | API + cookies → HLS |
+| **RTVE Play** | La 1, La 2, Clan, 24h… | yt-dlp |
+| **Mitele** | Telecinco, Cuatro, FDF… | yt-dlp |
 
-Amazon aparece como *Amazon Prime Video*. Netflix, Disney+, Max, Prime Video, Apple TV+, Filmin, Movistar y SkyShowtime usan DRM (Widevine). Esta app no lo rompe ni lo
-automatiza: para esas plataformas marca los capítulos como *emitidos*, te avisa y
-te enlaza a la plataforma. La descarga automática está pensada para plataformas
-que publican HLS/MP4 accesible.
+Netflix, Disney+, Prime, Max, etc. quedan **fuera del foco** (desactivadas en
+alta). El código DRM legado puede seguir en el repo, pero el panel no las ofrece.
 
 ## Añadir una plataforma
 
@@ -236,18 +235,19 @@ Página para probar sin tocar la biblioteca:
 - Cuando la reproducción de Prime no trae pistas, el panel guarda el volcado
   automáticamente y el error enlaza al informe.
 
-### Novedades (estrenos por plataforma)
+### Novedades (televisión española)
 
-Página **Novedades**: estrenos de los últimos y próximos días en Netflix, Prime
-Video, Disney+, Max, Apple TV+, Filmin, Movistar+ y SkyShowtime, más los
-episodios emitidos en tu biblioteca (30 días) con botón de descarga.
+Página **Novedades**: emisiones recientes / próximas de Atresplayer, RTVE y
+Mitele, más lo emitido en tu biblioteca (30 días) con botón de descarga.
 
-- Fuente: calendario público de TVmaze (`/schedule/web`), sin cookies ni claves.
-  No es scraping de cada plataforma: sus catálogos de novedades están detrás de
-  sesión, y TVmaze ya publica estreno, plataforma y carátula.
-- Agrupa los estrenos del mismo día y serie (`T01E01–E08 · 8 capítulos`) y marca
-  lo que aún no ha salido.
-- Filtros por días (±1 a ±14) y por plataforma. Caché de 30 minutos.
+Fuentes (sin cookies):
+
+1. **Atresplayer U7D** — grabaciones de los últimos días por canal (A3, laSexta…).
+2. **RTVE Play API** — vídeos recientes con programa (filtra informativos puros).
+3. **TVmaze** `/schedule?country=ES` — parrilla con red (TVE, Antena 3, Cuatro…).
+
+Filtros ±1/3/7 días y por plataforma. Caché 30 min. Desde cada tarjeta se puede
+abrir o **Añadir serie** si hay URL de ficha.
 
 ### Alta automática: pega el enlace
 

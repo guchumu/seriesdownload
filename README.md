@@ -4,7 +4,7 @@ Dos cosas en este repo:
 
 | Carpeta | Qué es |
 |---|---|
-| [`dashboard/`](dashboard/README.md) | **SerieDash**: panel web (Docker) para catalogar series de varias plataformas, seguir capítulos nuevos cada semana y descargarlos en cola. Incluye descarga de DASH con DRM (Netflix, Prime Video…) a partir de un manifiesto `.mpd`. |
+| [`dashboard/`](dashboard/README.md) | **SerieDash**: panel web (Docker) para catalogar y descargar series de **Atresplayer, RTVE Play y Mitele**, con novedades de la parrilla española y cola de descargas. |
 | [`hispania/`](hispania/README.md) | Descarga puntual de *Hispania, la leyenda*: `.bat` + lista `.tsv` con los 20 capítulos. |
 | [`cdms/`](cdms/README.md) | CDM Widevine L3 del panel (`device.wvd` o `client_id.bin` + `private_key.pem`). Material sensible: no se sube a git. |
 

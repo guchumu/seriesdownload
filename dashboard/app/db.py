@@ -70,11 +70,16 @@ DEFAULT_SETTINGS = {
     "telegram_chat": "",
 }
 
+# Foco del panel: televisión en abierto española (descarga sin DRM).
+FOCO_KEYS = ("atresplayer", "rtve", "mitele")
+
 PLATFORMS = [
     # key, name, plugin, kind
-    ("atresplayer", "Atresplayer", "atresplayer", "download"),
+    ("atresplayer", "Atresplayer (A3, laSexta…)", "atresplayer", "download"),
     ("rtve", "RTVE Play", "ytdlp", "download"),
-    ("mitele", "Mitele", "ytdlp", "download"),
+    ("mitele", "Mitele (Telecinco, Cuatro…)", "ytdlp", "download"),
+    # El resto se mantiene en BD por compatibilidad con series ya dadas de alta,
+    # pero se desactiva al arrancar (enabled=0).
     ("netflix", "Netflix", "tvmaze", "track"),
     ("disney", "Disney+", "tvmaze", "track"),
     ("hbo", "Max / HBO", "tvmaze", "track"),
@@ -98,12 +103,16 @@ def init() -> None:
             c.execute("ALTER TABLE episodes ADD COLUMN got INTEGER NOT NULL DEFAULT 0")
             c.execute("UPDATE episodes SET got=1 WHERE status='done'")
         for key, name, plugin, kind in PLATFORMS:
+            activo = 1 if key in FOCO_KEYS else 0
             c.execute(
                 "INSERT OR IGNORE INTO platforms(key,name,plugin,kind,enabled,config,created_at)"
-                " VALUES (?,?,?,?,1,'{}',?)",
-                (key, name, plugin, kind, now()),
+                " VALUES (?,?,?,?,?,'{}',?)",
+                (key, name, plugin, kind, activo, now()),
             )
-        c.execute("UPDATE platforms SET name='Amazon Prime Video' WHERE key='prime'")
+            c.execute(
+                "UPDATE platforms SET name=?, plugin=?, kind=?, enabled=? WHERE key=?",
+                (name, plugin, kind, activo, key),
+            )
         for k, v in DEFAULT_SETTINGS.items():
             c.execute("INSERT OR IGNORE INTO settings(key,value) VALUES (?,?)", (k, v))
     apply_seed()

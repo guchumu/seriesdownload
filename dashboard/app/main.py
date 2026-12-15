@@ -25,7 +25,7 @@ from . import router
 from . import db, notify, plugins, scheduler, service
 from .downloader import downloader
 
-APP_VERSION = "2026-12-09.4"
+APP_VERSION = "2026-12-15.1"
 
 # Sirve para saber exactamente qué código corre en el contenedor, sin depender
 # del número de versión (que se olvida de subir).
@@ -145,11 +145,10 @@ async def add_auto(request: Request):
 
     destino = router.detect(url)
     if destino.aviso:
-        return back("/add", err=f"{destino.aviso} Puedes seguir la serie con la "
-                                f"búsqueda de TVmaze de abajo.")
+        return back("/add", err=destino.aviso)
     if not destino.platform:
         return back("/add", err=f"No reconozco ese enlace ({destino.motivo}). "
-                                f"Pega la ficha de la serie o el manifiesto .mpd.")
+                                f"Pega una ficha de Atresplayer, RTVE Play o Mitele.")
     try:
         res = await service.add_series(destino.platform, url)
     except plugins.PluginError as exc:
@@ -992,10 +991,12 @@ def _mark_got(ids: list[int], got: int) -> None:
 
 @app.get("/novedades", response_class=HTMLResponse)
 async def novedades_page(request: Request, dias: int = 3, plataforma: str = ""):
-    dias = max(0, min(14, dias))
+    dias = max(0, min(7, dias))
     items = await asyncio.to_thread(novedades_mod.novedades, -dias, dias)
     if plataforma:
         items = [n for n in items if n.plataforma == plataforma]
+    else:
+        items = [n for n in items if n.plataforma in db.FOCO_KEYS]
 
     mis_series = {
         (s["title"] or "").lower(): s
@@ -1008,15 +1009,18 @@ async def novedades_page(request: Request, dias: int = 3, plataforma: str = ""):
         if not item.poster and serie:
             item.poster = serie["poster"]
 
-    # Emitidos en tu biblioteca en los últimos 30 días
+    # Emitidos en tu biblioteca (solo plataformas en foco) en los últimos 30 días
+    placeholders = ",".join("?" for _ in db.FOCO_KEYS)
     recientes = db.q(
         "SELECT e.*, s.title AS serie, s.id AS serie_id, s.poster, p.name AS plataforma"
         " FROM episodes e JOIN series s ON s.id=e.series_id"
         " JOIN platforms p ON p.key=s.platform_key"
-        " WHERE e.air_date IS NOT NULL AND e.air_date >= date('now','-30 day')"
-        " ORDER BY e.air_date DESC, s.title LIMIT 60"
+        f" WHERE s.platform_key IN ({placeholders})"
+        " AND e.air_date IS NOT NULL AND e.air_date >= date('now','-30 day')"
+        " ORDER BY e.air_date DESC, s.title LIMIT 60",
+        db.FOCO_KEYS,
     )
-    nombres = {p["key"]: p["name"] for p in db.q("SELECT key,name FROM platforms")}
+    nombres = dict(novedades_mod.NOMBRES_FOCO)
     return render(request, "novedades.html", items=items, dias=dias,
                   plataforma=plataforma, recientes=recientes,
                   nombres=nombres)
