@@ -114,6 +114,9 @@ def init() -> None:
         if "got" not in cols:
             c.execute("ALTER TABLE episodes ADD COLUMN got INTEGER NOT NULL DEFAULT 0")
             c.execute("UPDATE episodes SET got=1 WHERE status='done'")
+        # want=1: programado, se encola solo cuando llegue su air_date.
+        if "want" not in cols:
+            c.execute("ALTER TABLE episodes ADD COLUMN want INTEGER NOT NULL DEFAULT 0")
         # Orden de la cola: menor `position` sale antes (reordenable desde /queue).
         job_cols = {r["name"] for r in c.execute("PRAGMA table_info(jobs)")}
         if "position" not in job_cols:

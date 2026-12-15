@@ -22,8 +22,11 @@ from . import capturas
 from . import cookies as cookies_mod
 from . import curlparse
 from . import harparse
+from . import langs
 from . import prime
 from . import novedades as novedades_mod
+from . import programados
+from . import ratings
 from . import router
 from . import db, notify, plugins, scheduler, service
 from .downloader import downloader, human_size
@@ -45,6 +48,11 @@ FEATURES = [
     "auto_mode",          # play/pausa/parar de escaneo y auto-descarga en Biblioteca
     "novedades_rapidas",  # Novedades en caché caliente + fuentes en paralelo, gzip
     "cola_control",       # pausar/reanudar/cancelar/reordenar la cola en /queue
+    "cola_arrastrar",     # reordenar pendientes arrastrando (HTML5 drag and drop)
+    "subs_incrustados",   # subtítulos dentro del MP4 (mov_text), no sueltos
+    "idiomas_casillas",   # audio/subtítulos por casillas (serie y Ajustes)
+    "programados",        # «próximo» → se encola solo al emitirse
+    "notas_peliculas",    # año + nota IMDb (TMDB opcional) en Novedades
 ]
 
 BASE = Path(__file__).resolve().parent
@@ -96,6 +104,7 @@ app = FastAPI(title="SerieDash", lifespan=lifespan)
 app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.mount("/static", CachedStatic(directory=BASE / "static"), name="static")
 templates = Jinja2Templates(directory=str(BASE / "templates"))
+templates.env.globals.update(LANGS=langs.LANGS, lang_codes=langs.parse, lang_label=langs.label)
 
 
 def render(request: Request, name: str, **ctx) -> HTMLResponse:
@@ -255,16 +264,72 @@ async def series_download(sid: int):
     return back(f"/series/{sid}", msg=f"{n} capitulos a la cola{_aviso_parado()}")
 
 
+def _es_fetch(request: Request) -> bool:
+    return request.headers.get("x-requested-with", "").lower() == "fetch"
+
+
+def _encolar_varios(sid: int, ids: list[int]) -> dict:
+    """Encola capítulos; los aún no emitidos se programan para su fecha."""
+    hoy = date.today().isoformat()
+    encolados, programados_ids, omitidos = [], [], 0
+    for eid in ids:
+        ep = db.one("SELECT id, series_id, air_date, status FROM episodes WHERE id=?", (eid,))
+        if not ep or ep["series_id"] != sid:
+            continue
+        if ep["air_date"] and ep["air_date"] > hoy:
+            programados.programar_episodio(eid, True)
+            programados_ids.append(eid)
+        elif ep["status"] in ("queued", "downloading") or service.enqueue_episode(eid):
+            encolados.append(eid)
+        else:
+            omitidos += 1
+    partes = [f"{len(encolados)} capítulo(s) a la cola"]
+    if programados_ids:
+        partes.append(f"{len(programados_ids)} programado(s) para cuando se emitan")
+    if omitidos:
+        partes.append(f"{omitidos} omitido(s) (ya descargados o antes de «Desde temp.»)")
+    return {"ok": True, "ids": encolados, "scheduled": programados_ids, "skipped": omitidos,
+            "msg": ", ".join(partes) + _aviso_parado()}
+
+
 @app.post("/series/{sid}/download-selected")
 async def series_download_selected(sid: int, request: Request):
     form = await request.form()
-    n = 0
-    for raw in form.getlist("ep"):
-        try:
-            n += 1 if service.enqueue_episode(int(raw)) else 0
-        except ValueError:
-            continue
-    return back(f"/series/{sid}", msg=f"{n} capitulos a la cola{_aviso_parado()}")
+    res = _encolar_varios(sid, _parse_ids(form.getlist("ep")))
+    if _es_fetch(request):
+        return JSONResponse(res)
+    return back(f"/series/{sid}", msg=res["msg"])
+
+
+@app.post("/series/{sid}/seasons/{season}/download")
+async def season_download(sid: int, season: int, request: Request):
+    """Toda la temporada: lo emitido a la cola y lo próximo, programado."""
+    ids = [r["id"] for r in db.q(
+        "SELECT id FROM episodes WHERE series_id=? AND season=? AND IFNULL(got,0)=0"
+        " AND status NOT IN ('done','skipped') ORDER BY number", (sid, season))]
+    res = _encolar_varios(sid, ids)
+    res["season"] = season
+    if _es_fetch(request):
+        return JSONResponse(res)
+    return back(f"/series/{sid}", msg=f"Temporada {season}: {res['msg']}")
+
+
+@app.post("/episodes/{eid}/want")
+async def episode_want(eid: int, request: Request):
+    form = await request.form()
+    want = str(form.get("want") or "1") not in ("0", "", "false")
+    ep = programados.programar_episodio(eid, want)
+    if not ep:
+        if _es_fetch(request):
+            return JSONResponse({"ok": False, "error": "Capítulo no encontrado"}, status_code=404)
+        return back("/library", err="Capítulo no encontrado")
+    msg = ("Programado: se encolará solo cuando se emita" if want else "Programación quitada")
+    if want and db.auto_mode() != "play":
+        msg += " (Auto no está en ▶ Activo: esperará a que lo actives)"
+    if _es_fetch(request):
+        return JSONResponse({"ok": True, "id": eid, "want": int(want), "msg": msg})
+    nxt = (form.get("next") or "").strip()
+    return back(nxt if nxt.startswith("/") else f"/series/{ep['series_id']}", msg=msg)
 
 
 def _series_auto_msg(s: dict) -> str:
@@ -311,17 +376,21 @@ async def series_toggle(sid: int):
 @app.post("/series/{sid}/profile")
 async def series_profile(sid: int, request: Request):
     form = await request.form()
+    audio = langs.from_form(form.getlist("audio"), "any")
+    subs = langs.from_form(form.getlist("subs"), "")
     db.x(
         "UPDATE series SET quality=?, audio=?, subs=?, season_from=? WHERE id=?",
         (
             int(form.get("quality") or 720),
-            (form.get("audio") or "es").strip(),
-            (form.get("subs") or "").strip(),
+            audio,
+            subs,
             int(form.get("season_from") or 1),
             sid,
         ),
     )
-    return back(f"/series/{sid}", msg="Perfil guardado")
+    return back(f"/series/{sid}",
+                msg=f"Perfil guardado · audio: {langs.label(audio, 'el de la fuente')}"
+                    f" · subtítulos: {langs.label(subs, 'ninguno')}")
 
 
 @app.post("/series/{sid}/delete")
@@ -398,7 +467,23 @@ async def queue_page(request: Request):
             libre = None
         discos.append({"label": etiqueta, "path": str(ruta),
                        "free": human_size(libre) if libre is not None else "?"})
-    return render(request, "queue.html", queue=service.queue(QUEUE_MAX), discos=discos)
+    return render(request, "queue.html", queue=service.queue(QUEUE_MAX), discos=discos,
+                  programados=programados.listado())
+
+
+@app.post("/scheduled/{sched_id}/cancel")
+async def scheduled_cancel(sched_id: int):
+    ok = programados.cancelar(sched_id)
+    return back("/queue", msg="Programación cancelada" if ok else "",
+                err="" if ok else "Ya no estaba pendiente")
+
+
+@app.post("/scheduled/run")
+async def scheduled_run():
+    if db.auto_mode() != "play":
+        return back("/queue", err="Auto no está en ▶ Activo: lo programado espera (actívalo en Biblioteca).")
+    n = await programados.procesar()
+    return back("/queue", msg=f"Programados revisados: {n} capítulo(s) a la cola")
 
 
 @app.get("/api/queue")
@@ -687,10 +772,15 @@ async def settings_page(request: Request):
 @app.post("/settings")
 async def settings_save(request: Request):
     form = await request.form()
-    for key in ("quality", "audio", "subs", "workers", "cron", "timezone",
-                "auto_download", "telegram_token", "telegram_chat", "export_dir"):
+    for key in ("quality", "workers", "cron", "timezone",
+                "auto_download", "telegram_token", "telegram_chat", "export_dir",
+                "tmdb_api_key"):
         if key in form:
             db.set_setting(key, str(form.get(key) or "").strip())
+    # Casillas: sin marcar no llegan, así que el formulario lleva `langs_form`.
+    if form.get("langs_form"):
+        db.set_setting("audio", langs.from_form(form.getlist("audio"), "any"))
+        db.set_setting("subs", langs.from_form(form.getlist("subs"), ""))
     db.set_setting("auto_download", "1" if form.get("auto_download") else "0")
     db.set_setting("auto_download_prev", "")
     try:
@@ -1225,12 +1315,20 @@ async def novedades_page(request: Request, dias: int = 3, plataforma: str = "",
         (s["title"] or "").lower(): s
         for s in db.q("SELECT id, title, poster, platform_key FROM series")
     }
+    pendientes_prog = programados.claves_pendientes()
+    hoy = date.today().isoformat()
     for item in items:
         serie = mis_series.get(item.serie.lower())
         item.en_biblioteca = bool(serie)
         item.serie_id = serie["id"] if serie else 0
         if not item.poster and serie:
             item.poster = serie["poster"]
+        # Próxima emisión (la primera futura): es la fecha que se programa.
+        futuras = [f for f in (item.fechas or [item.fecha]) if f > hoy]
+        item.fecha_prog = futuras[0] if futuras else ""
+        item.programado = bool(item.fecha_prog) and (
+            item.plataforma, programados.clave(item.serie), item.fecha_prog) in pendientes_prog
+    notas = ratings.cached([n.serie for n in items if n.tipo == "pelicula"])
 
     placeholders = ",".join("?" for _ in db.FOCO_KEYS)
     recientes = db.q(
@@ -1245,7 +1343,41 @@ async def novedades_page(request: Request, dias: int = 3, plataforma: str = "",
     return render(request, "novedades.html", items=items, dias=dias,
                   plataforma=plataforma, canal=canal, canales=canales, tipo=tipo,
                   recientes=recientes, nombres=dict(novedades_mod.NOMBRES_FOCO),
-                  cargando=cargando)
+                  cargando=cargando, notas=notas)
+
+
+@app.post("/api/ratings")
+async def api_ratings(request: Request):
+    """Año y nota de películas: {"titles": [...]} → {"ratings": {título: {...}}}."""
+    try:
+        datos = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": "JSON inválido"}, status_code=400)
+    titles = [str(t) for t in (datos.get("titles") or []) if t][:ratings.MAX_TITLES]
+    res = await asyncio.to_thread(ratings.lookup, titles)
+    return JSONResponse({"ok": True, "ratings": res})
+
+
+@app.post("/novedades/programar")
+async def novedades_programar(request: Request):
+    form = await request.form()
+
+    def num(k: str) -> int:
+        try:
+            return int(form.get(k) or 0)
+        except ValueError:
+            return 0
+
+    ok, msg = programados.programar_novedad(
+        (form.get("platform") or "").strip(), (form.get("title") or "").strip(),
+        (form.get("url") or "").strip(), (form.get("tipo") or "serie").strip(),
+        (form.get("air_date") or "").strip(), num("season"), num("number"))
+    if _es_fetch(request):
+        return JSONResponse({"ok": ok, "msg": msg}, status_code=200 if ok else 400)
+    nxt = (form.get("next") or "/novedades").strip()
+    if not nxt.startswith("/"):
+        nxt = "/novedades"
+    return back(nxt, msg=msg if ok else "", err="" if ok else msg)
 
 
 @app.get("/api/novedades/estado")

@@ -2,6 +2,7 @@
 {% block title %}{{ s.title }} · SerieDash{% endblock %}
 {% block content %}
 {% from "_series_auto.html" import series_auto %}
+{% from "_langs.html" import lang_checks %}
 {% set labels = {"new":"nuevo","queued":"en cola","downloading":"descargando","done":"descargado","error":"error","tracked":"emitido","skipped":"omitido"} %}
 
 <div class="row g-3 mb-3">
@@ -41,6 +42,14 @@
           {% if s.description %}
             <p class="text-secondary small mb-2 sd-desc">{{ s.description }}</p>
           {% endif %}
+          {% if s.platform_kind == 'download' %}
+          <div class="sd-dl-profile mb-2">
+            <span>{{ s.quality }}p</span>
+            <span title="Pistas de audio">Audio: <b>{{ lang_label(s.audio, "el de la fuente") }}</b></span>
+            <span title="Subtítulos incrustados en el MP4">Subtítulos: <b>{{ lang_label(s.subs, "ninguno") }}</b></span>
+            <a href="#perfil">cambiar</a>
+          </div>
+          {% endif %}
           <div class="d-flex flex-wrap gap-1">
             <form method="post" action="/series/{{ s.id }}/check" class="d-inline">
               <button class="btn btn-sm btn-primary">Comprobar</button>
@@ -65,7 +74,7 @@
   </div>
 
   <div class="col-12 col-lg-4">
-    <div class="sd-card h-100">
+    <div class="sd-card h-100" id="perfil">
       <div class="sd-card-title">Perfil de descarga</div>
       <form method="post" action="/series/{{ s.id }}/profile" class="row g-2">
         <div class="col-6">
@@ -77,20 +86,18 @@
           </select>
         </div>
         <div class="col-6">
-          <label class="form-label mb-0">Audio</label>
-          <select class="form-select form-select-sm" name="audio">
-            {% for a in ["es", "en", "any"] %}
-              <option value="{{ a }}" {{ "selected" if s.audio == a }}>{{ a }}</option>
-            {% endfor %}
-          </select>
-        </div>
-        <div class="col-6">
-          <label class="form-label mb-0">Subtítulos</label>
-          <input class="form-control form-control-sm" type="text" name="subs" value="{{ s.subs }}" placeholder="es,en">
-        </div>
-        <div class="col-6">
           <label class="form-label mb-0">Desde temp.</label>
           <input class="form-control form-control-sm" type="number" name="season_from" min="1" value="{{ s.season_from }}">
+        </div>
+        <div class="col-12">
+          <label class="form-label mb-1">Pistas de audio</label>
+          {{ lang_checks("audio", s.audio, "p") }}
+          <div class="hint mt-1">Ninguna marcada = la que traiga la fuente. Varias = MP4 con varias pistas (si existen).</div>
+        </div>
+        <div class="col-12">
+          <label class="form-label mb-1">Subtítulos (incrustados en el MP4)</label>
+          {{ lang_checks("subs", s.subs, "p") }}
+          <div class="hint mt-1">Van dentro del vídeo, sin ficheros sueltos. Ninguno marcado = sin subtítulos.</div>
         </div>
         <div class="col-12">
           <button class="btn btn-sm btn-primary w-100">Guardar perfil</button>
@@ -119,6 +126,10 @@
       <div class="d-flex flex-wrap gap-1" onclick="event.preventDefault()">
         {% if s.platform_kind == 'download' and not g.completa %}
         <button type="button" class="btn btn-sm btn-primary"
+                data-season-download="/series/{{ s.id }}/seasons/{{ season }}/download"
+                data-season="{{ season }}"
+                title="Todo lo emitido a la cola; lo próximo se programa para su fecha">Bajar temporada</button>
+        <button type="button" class="btn btn-sm btn-outline-light"
                 data-download-selected="/series/{{ s.id }}/download-selected"
                 data-bulk-source="#t{{ season }}">Descargar sel.</button>
         <button type="button" class="btn btn-sm btn-outline-secondary"
@@ -165,9 +176,11 @@
                 <div class="text-danger" style="font-size:.72rem" title="{{ e.job_error }}">{{ e.job_error[:100] }}</div>
               {% endif %}
             </td>
+            {% set futuro = e.air_date and e.air_date > today %}
             <td data-status-cell>
               <span class="sd-badge {{ e.status }}">{{ labels.get(e.status, e.status) }}</span>
-              {% if e.air_date and e.air_date > today %}<span class="sd-badge skipped">próximo</span>{% endif %}
+              {% if futuro %}<span class="sd-badge skipped">próximo</span>{% endif %}
+              {% if e.want and not e.got %}<span class="sd-badge queued" data-want-badge title="Se encolará solo cuando se emita">programado</span>{% endif %}
             </td>
             <td data-got-cell>
               {% if e.got %}
@@ -186,7 +199,17 @@
               {% endif %}
             </td>
             <td class="text-end text-nowrap">
-              {% if s.platform_kind == 'download' and e.status != 'done' %}
+              {% if s.platform_kind == 'download' and e.status != 'done' and futuro %}
+              <form class="d-inline" data-ajax-want method="post" action="/episodes/{{ e.id }}/want">
+                <input type="hidden" name="want" value="{{ 0 if e.want else 1 }}">
+                <input type="hidden" name="next" value="/series/{{ s.id }}">
+                {% if e.want %}
+                <button class="btn btn-sm btn-outline-secondary py-0" title="Quitar la descarga programada">Desprogramar</button>
+                {% else %}
+                <button class="btn btn-sm btn-outline-light py-0" title="Se encola solo cuando llegue {{ e.air_date }}">Programar</button>
+                {% endif %}
+              </form>
+              {% elif s.platform_kind == 'download' and e.status != 'done' %}
               <form class="d-inline" method="post" action="/episodes/{{ e.id }}/download">
                 <button class="btn btn-sm btn-primary py-0">Bajar</button>
               </form>

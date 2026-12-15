@@ -416,8 +416,8 @@ def _tvmaze_es(fecha: dt.date, timeout: httpx.Timeout = HTTP_TIMEOUT) -> list[No
         titulo = f"T{temporada:02d}E{numero:02d}" if temporada or numero else ""
         if ep.get("name"):
             titulo = f"{titulo} · {ep['name']}" if titulo else ep["name"]
-        poster = ((show.get("image") or {}).get("medium")
-                  or (ep.get("image") or {}).get("medium") or "")
+        img = show.get("image") or ep.get("image") or {}
+        poster = img.get("original") or img.get("medium") or ""
         salida.append(Novedad(
             fecha=ep.get("airdate") or fecha.isoformat(),
             serie=show.get("name") or "?",

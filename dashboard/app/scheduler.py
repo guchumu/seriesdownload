@@ -6,7 +6,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
-from . import db, novedades, service
+from . import db, novedades, programados, service
 
 scheduler = AsyncIOScheduler()
 
@@ -24,6 +24,14 @@ async def check_all(manual: bool = False) -> None:
         except Exception as exc:  # noqa: BLE001
             db.log(f"Comprobacion fallida (serie {sid}): {exc}", "error")
         await asyncio.sleep(1)
+    await run_programados()
+
+
+async def run_programados() -> None:
+    try:
+        await programados.procesar()
+    except Exception as exc:  # noqa: BLE001
+        db.log(f"Programados: {type(exc).__name__}: {exc}", "error")
 
 
 def _trigger() -> CronTrigger:
@@ -50,6 +58,15 @@ def configure() -> None:
         novedades.calentar,
         IntervalTrigger(minutes=5),
         id="novedades_calentar",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+    # Lo programado («próximo») se mira a menudo; procesar() no hace nada salvo en ▶ Activo.
+    scheduler.add_job(
+        run_programados,
+        IntervalTrigger(minutes=30),
+        id="programados",
         replace_existing=True,
         max_instances=1,
         coalesce=True,

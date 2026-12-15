@@ -84,6 +84,37 @@ CREATE TABLE IF NOT EXISTS captures (
   created_at  TEXT NOT NULL
 );
 
+-- Descargas programadas desde Novedades («próximo»): se encolan al emitirse.
+CREATE TABLE IF NOT EXISTS scheduled (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  platform    TEXT NOT NULL,
+  title       TEXT NOT NULL,
+  title_key   TEXT NOT NULL,                     -- título normalizado (para casar)
+  url         TEXT,
+  tipo        TEXT NOT NULL DEFAULT 'serie',     -- serie | pelicula
+  air_date    TEXT NOT NULL,
+  season      INTEGER NOT NULL DEFAULT 0,
+  number      INTEGER NOT NULL DEFAULT 0,
+  series_id   INTEGER,
+  status      TEXT NOT NULL DEFAULT 'pending',   -- pending | done | expired | cancelled
+  detail      TEXT,
+  created_at  TEXT NOT NULL,
+  last_try    TEXT,
+  UNIQUE(platform, title_key, air_date)
+);
+
+-- Año y nota de películas (IMDb / TMDB), cacheados.
+CREATE TABLE IF NOT EXISTS ratings (
+  key         TEXT PRIMARY KEY,                  -- título normalizado
+  title       TEXT,
+  year        TEXT,
+  rating      REAL,
+  votes       INTEGER,
+  source      TEXT,
+  url         TEXT,
+  fetched_at  REAL NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS capture_requests (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   target      TEXT NOT NULL,

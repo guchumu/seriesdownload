@@ -31,7 +31,8 @@
 </div>
 
 <p class="hint mb-3">Atresplayer U7D, Mitele (Telecinco/Cuatro…), RTVE. Misma serie = una tarjeta (días agrupados). Filtra por canal para laSexta, Telecinco, etc.
-Las películas llevan la etiqueta «Película»: «Descargar» las da de alta como ficha de un solo vídeo y las encola. Las descargas salen en MP4 H.264 + AAC.</p>
+Las películas llevan la etiqueta «Película» con año y nota (IMDb): «Descargar» las da de alta como ficha de un solo vídeo y las encola.
+Lo «próximo» se puede <b>Programar</b>: se encola solo cuando se emita y haya enlace (con Auto en ▶ Activo; lo ves en <a href="/queue">Cola</a>).</p>
 
 {% if cargando %}
 <div class="empty" id="nov-cargando">Descargando parrillas (Atresplayer, Movistar+, RTVE)… la página se actualizará sola.</div>
@@ -52,14 +53,30 @@ Las películas llevan la etiqueta «Película»: «Descargar» las da de alta co
 {% elif items %}
 <div class="novedades">
   {% for n in items %}
-    <div class="nov">
-      {% if n.poster %}
-        <img class="nov-poster" src="{{ n.poster }}" alt="" loading="lazy" referrerpolicy="no-referrer">
-      {% else %}
-        <div class="nov-poster nov-ph">{{ n.serie[:2] }}</div>
-      {% endif %}
+    {% set peli = n.tipo == 'pelicula' %}
+    {% set nota = notas.get(n.serie) if peli else none %}
+    <div class="nov {{ 'is-movie' if peli }}">
+      <div class="nov-cover">
+        {% if n.poster %}
+          <img class="nov-bg" src="{{ n.poster }}" alt="" aria-hidden="true" loading="lazy" referrerpolicy="no-referrer">
+          <img class="nov-poster" src="{{ n.poster }}" alt="" loading="lazy" referrerpolicy="no-referrer"
+               onload="if(this.naturalHeight>this.naturalWidth)this.parentNode.classList.add('portrait')">
+        {% else %}
+          <div class="nov-poster nov-ph">{{ n.serie[:2] }}</div>
+        {% endif %}
+        <div class="nov-flags">
+          {% if peli %}<span class="sd-badge new">Película</span>{% endif %}
+          {% if n.estreno %}<span class="sd-badge queued">próximo</span>{% endif %}
+          {% if n.en_biblioteca %}<span class="sd-badge done">biblioteca</span>{% endif %}
+        </div>
+        {% if peli %}
+          <a class="nov-score {{ '' if nota and nota.rating else 'd-none' }}" data-score-for="{{ n.serie }}"
+             href="{{ nota.url if nota and nota.url else '#' }}" target="_blank" rel="noopener"
+             title="Nota {{ nota.source if nota else '' }}">★ {{ "%.1f"|format(nota.rating) if nota and nota.rating else "" }}</a>
+        {% endif %}
+      </div>
       <div class="nov-body">
-        <div class="nov-title">
+        <div class="nov-title" title="{{ n.serie }}">
           {% if n.serie_id %}
             <a href="/series/{{ n.serie_id }}">{{ n.serie }}</a>
           {% elif n.url %}
@@ -68,9 +85,20 @@ Las películas llevan la etiqueta «Película»: «Descargar» las da de alta co
             {{ n.serie }}
           {% endif %}
         </div>
+        {% if peli %}
+          <div class="nov-movie-meta" data-movie-meta="{{ n.serie }}" {% if not nota %}data-rating-pending{% endif %}>
+            {%- if nota and nota.found -%}
+              {% if nota.year %}<span>{{ nota.year }}</span>{% endif %}
+              {% if nota.rating %}<span class="nov-rate">{{ nota.source }} <b>{{ "%.1f"|format(nota.rating) }}</b>{% if nota.votes %} <small>({{ "{:,}".format(nota.votes).replace(",", ".") }})</small>{% endif %}</span>{% endif %}
+            {%- elif nota -%}
+              <span class="text-secondary">Sin nota</span>
+            {%- else -%}
+              <span class="text-secondary">Buscando año y nota…</span>
+            {%- endif -%}
+          </div>
+        {% endif %}
         <div class="nov-ep">{{ n.capitulo }}</div>
         <div class="d-flex flex-wrap gap-1 align-items-center mt-1">
-          {% if n.tipo == 'pelicula' %}<span class="sd-badge new">Película</span>{% endif %}
           <span class="sd-pill">{{ nombres.get(n.plataforma, n.plataforma) }}</span>
           <span class="sd-pill">{{ n.canal }}</span>
           {% if n.fechas and n.fechas|length > 1 %}
@@ -78,8 +106,24 @@ Las películas llevan la etiqueta «Película»: «Descargar» las da de alta co
           {% else %}
             <span class="sd-pill">{{ n.fecha }}</span>
           {% endif %}
-          {% if n.estreno %}<span class="sd-badge queued">próximo</span>{% endif %}
-          {% if n.en_biblioteca %}<span class="sd-badge done">biblioteca</span>{% endif %}
+        </div>
+        <div class="nov-actions">
+          {% if n.fecha_prog and n.plataforma in ['atresplayer','rtve','mitele'] %}
+            {% if n.programado %}
+              <span class="sd-badge queued" title="Se encolará cuando se emita el {{ n.fecha_prog }}">programado {{ n.fecha_prog[5:] }}</span>
+            {% else %}
+            <form class="d-inline" method="post" action="/novedades/programar" data-ajax-programar>
+              <input type="hidden" name="platform" value="{{ n.plataforma }}">
+              <input type="hidden" name="title" value="{{ n.serie }}">
+              <input type="hidden" name="url" value="{{ n.url }}">
+              <input type="hidden" name="tipo" value="{{ n.tipo }}">
+              <input type="hidden" name="air_date" value="{{ n.fecha_prog }}">
+              <input type="hidden" name="season" value="{{ n.temporada }}">
+              <input type="hidden" name="number" value="{{ n.numero }}">
+              <button class="btn btn-sm btn-outline-light py-0" title="Se descarga solo cuando se emita el {{ n.fecha_prog }}">Programar</button>
+            </form>
+            {% endif %}
+          {% endif %}
           {% if n.url and not n.en_biblioteca and n.plataforma in ['atresplayer','rtve','mitele'] and n.fuente == 'movistar-epg' %}
             <a class="btn btn-sm btn-outline-secondary py-0" href="{{ n.url }}" target="_blank" rel="noopener">Buscar en Mitele</a>
           {% elif n.tipo == 'pelicula' and n.url and not n.en_biblioteca and n.plataforma in ['atresplayer','rtve'] %}

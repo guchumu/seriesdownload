@@ -1,0 +1,16 @@
+{# Casillas de idioma. `value` es la lista guardada («es,en»); `name` audio|subs. #}
+{% macro lang_checks(name, value, prefix) %}
+  {% set marcados = lang_codes(value) %}
+  <div class="sd-langs">
+    {% for code, nombre in LANGS %}
+      <input class="btn-check" type="checkbox" name="{{ name }}" value="{{ code }}"
+             id="{{ prefix }}-{{ name }}-{{ code }}" autocomplete="off" {{ "checked" if code in marcados }}>
+      <label class="sd-lang" for="{{ prefix }}-{{ name }}-{{ code }}" title="{{ nombre }}">{{ code|upper }}<span>{{ nombre }}</span></label>
+    {% endfor %}
+    {% for code in marcados if code not in LANGS|map("first")|list %}
+      <input class="btn-check" type="checkbox" name="{{ name }}" value="{{ code }}"
+             id="{{ prefix }}-{{ name }}-{{ code }}" autocomplete="off" checked>
+      <label class="sd-lang" for="{{ prefix }}-{{ name }}-{{ code }}">{{ code|upper }}<span>{{ code }}</span></label>
+    {% endfor %}
+  </div>
+{% endmacro %}

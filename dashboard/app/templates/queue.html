@@ -1,15 +1,27 @@
 {% extends "base.html" %}
 {% block title %}Cola · SerieDash{% endblock %}
 {% block content %}
-<div class="d-flex flex-wrap gap-2 align-items-center" style="justify-content:space-between">
-  <h1>Cola de descargas</h1>
-  <div class="d-flex flex-wrap gap-2 align-items-center">
-    <form method="post" action="/queue/retry-errors"><button class="small">Reintentar errores</button></form>
-    <form method="post" action="/queue/clear-cancelled"><button class="small">Borrar cancelados</button></form>
+{% set bloqueada = auto.queue_paused or auto.mode == "stop" %}
+<div class="sd-page-head">
+  <div>
+    <h1 class="h4 mb-0">Cola de descargas</h1>
+    <div class="text-secondary small">Se refresca sola cada 2 s · hasta 200 trabajos por estado</div>
+  </div>
+  <div class="d-flex flex-wrap gap-2">
+    <form method="post" action="/queue/retry-errors"><button class="btn btn-sm btn-outline-secondary">Reintentar errores</button></form>
+    <form method="post" action="/queue/clear-cancelled"><button class="btn btn-sm btn-outline-secondary">Borrar cancelados</button></form>
   </div>
 </div>
 
-{% set bloqueada = auto.queue_paused or auto.mode == "stop" %}
+<div class="sd-qstats mb-3">
+  <div class="sd-qstat run"><div class="sd-qstat-n" data-q-stat="running">{{ stats.running or 0 }}</div><div class="sd-qstat-l">En curso</div></div>
+  <div class="sd-qstat pend"><div class="sd-qstat-n" data-q-stat="queued">{{ stats.queued or 0 }}</div><div class="sd-qstat-l">Pendientes</div></div>
+  <div class="sd-qstat err"><div class="sd-qstat-n" data-q-stat="errors">{{ stats.errors or 0 }}</div><div class="sd-qstat-l">Con error</div></div>
+  {% for d in discos %}
+  <div class="sd-qstat disk" title="{{ d.path }}"><div class="sd-qstat-n">{{ d.free }}</div><div class="sd-qstat-l">Libre · {{ d.label }}</div></div>
+  {% endfor %}
+</div>
+
 <div class="sd-card mb-3 sd-queue-ctl {{ 'sd-queue-paused' if bloqueada else '' }}">
   <div class="d-flex flex-wrap align-items-center gap-2" style="justify-content:space-between">
     <div>
@@ -25,7 +37,7 @@
         {% if bloqueada %}
           No empieza ninguna descarga nueva{% if auto.running %}; las {{ auto.running }} en curso terminan (o córtalas con «Cancelar todo»){% endif %}.
         {% else %}
-          Los pendientes se descargan en el orden de la tabla (usa ⤒ ↑ ↓ ⤓ para reordenar).
+          Los pendientes se descargan en el orden de la lista: arrastra <b>⋮⋮</b> o usa ⤒ ↑ ↓ ⤓.
         {% endif %}
       </div>
     </div>
@@ -55,44 +67,102 @@
     Auto: <b>{{ auto.label }}</b> (<a href="/library">Biblioteca</a>).
     Pausar cola también pone Auto en Pausa para no encolar más; Auto ▶ Activo reanuda la cola.
     Las descargas se guardan en
-    {% for d in discos %}<code>{{ d.path }}</code> ({{ d.label|lower }}, libres <b>{{ d.free }}</b>){% if not loop.last %} y al terminar se mueven a {% endif %}{% endfor %}.
-    Para no rellenar el disco: pausa Auto o la serie. Al cancelar se borran solo los restos a medias, nunca capítulos terminados.
+    {% for d in discos %}<code>{{ d.path }}</code>{% if not loop.last %} y al terminar se mueven a {% endif %}{% endfor %}.
+    Al cancelar se borran solo los restos a medias, nunca capítulos terminados.
   </div>
 </div>
 
-<div id="queue-summary" class="dim" style="margin-bottom:.6rem"></div>
+<section class="sd-qsection">
+  <div class="sd-qsection-head">
+    <h2 class="h6 mb-0">En curso</h2>
+  </div>
+  <div id="q-running" class="sd-qrun-list"></div>
+</section>
 
-<div class="card">
-  <table>
-    <thead><tr><th>#</th><th>Estado</th><th>Serie</th><th>Capítulo</th><th>Progreso</th><th></th></tr></thead>
-    <tbody id="jobs-body" data-reorder="1">
-      {% for j in queue %}
-        <tr>
-          <td class="dim">{{ j.rn if j.status == 'pending' else '' }}</td>
-          <td><span class="badge {{ j.status }}">{{ j.status }}</span></td>
-          <td><a href="/series/{{ j.series_id }}">{{ j.series_title }}</a><br><small class="dim">{{ j.platform_name }}</small></td>
-          <td>T{{ "%02d"|format(j.season) }}E{{ "%02d"|format(j.number) }}<br><small class="dim">{{ j.episode_title }}</small></td>
-          <td>{% if j.status == 'running' %}{{ "%.1f"|format(j.progress) }}%{% elif j.status == 'error' %}<small class="dim">{{ (j.error or "")[:120] }}</small>{% endif %}</td>
-          <td class="text-nowrap">
-            {% if j.status == 'pending' %}
-              {% for w, icon, t in [("top", "⤒", "Primero"), ("up", "↑", "Subir"), ("down", "↓", "Bajar"), ("bottom", "⤓", "Último")] %}
-                <form class="inline" method="post" action="/jobs/{{ j.id }}/move"><input type="hidden" name="where" value="{{ w }}"><button class="small" title="{{ t }}">{{ icon }}</button></form>
-              {% endfor %}
-            {% endif %}
-            {% if j.status in ['pending', 'running'] %}
-              <form class="inline" method="post" action="/jobs/{{ j.id }}/cancel"><button class="small danger">✖ Cancelar</button></form>
-            {% endif %}
-            {% if j.status in ['error', 'cancelled'] %}
-              <form class="inline" method="post" action="/jobs/{{ j.id }}/retry"><button class="small primary">Reintentar</button></form>
-            {% endif %}
-            <form class="inline" method="post" action="/jobs/{{ j.id }}/delete"
-                  onsubmit="return confirm('¿Eliminar este trabajo de la cola?')"><button class="small">Borrar</button></form>
-          </td>
-        </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-</div>
+<section class="sd-qsection">
+  <div class="sd-qsection-head">
+    <h2 class="h6 mb-0">Pendientes</h2>
+    <span class="text-secondary small">Arrastra <b>⋮⋮</b> para cambiar el orden</span>
+  </div>
+  <div class="sd-card p-0 overflow-hidden">
+    <div class="table-responsive">
+      <table class="table table-sm align-middle sd-table sd-qtable mb-0 {{ 'is-paused' if bloqueada else '' }}">
+        <thead><tr><th style="width:2rem"></th><th style="width:3rem">#</th><th>Capítulo</th><th style="width:9rem">Plataforma</th><th style="width:1%"></th></tr></thead>
+        <tbody id="q-pending" data-reorder="1"></tbody>
+      </table>
+    </div>
+  </div>
+</section>
 
-<p class="dim" style="margin-top:.8rem">La tabla se refresca sola cada 2 segundos (hasta 200 trabajos por estado; los totales, arriba).</p>
+<section class="sd-qsection">
+  <div class="sd-qsection-head">
+    <h2 class="h6 mb-0">Con error</h2>
+  </div>
+  <div class="sd-card p-0 overflow-hidden">
+    <div class="table-responsive">
+      <table class="table table-sm align-middle sd-table mb-0">
+        <thead><tr><th>Capítulo</th><th>Error</th><th style="width:1%"></th></tr></thead>
+        <tbody id="q-errors"></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section class="sd-qsection">
+  <div class="sd-qsection-head">
+    <h2 class="h6 mb-0">Programados <span class="text-secondary fw-normal">({{ programados|selectattr("kind", "equalto", "episode")|list|length + programados|selectattr("status", "equalto", "pending")|list|length }})</span></h2>
+    <form method="post" action="/scheduled/run" class="d-inline">
+      <button class="btn btn-sm btn-outline-secondary" title="Encola ya lo programado cuya fecha haya llegado">Revisar ahora</button>
+    </form>
+  </div>
+  {% if programados %}
+  <div class="sd-card p-0 overflow-hidden">
+    <div class="table-responsive">
+      <table class="table table-sm align-middle sd-table mb-0">
+        <thead><tr><th>Qué</th><th style="width:7rem">Emisión</th><th>Estado</th><th style="width:1%"></th></tr></thead>
+        <tbody>
+        {% for p in programados %}
+          <tr>
+            {% if p.kind == "episode" %}
+              <td><a href="/series/{{ p.series_id }}">{{ p.series_title }}</a>
+                <div class="small text-secondary">S{{ "%02d"|format(p.season) }}E{{ "%02d"|format(p.number) }} · {{ p.title }}</div></td>
+              <td class="small">{{ p.air_date or "—" }}</td>
+              <td><span class="sd-badge queued">programado</span></td>
+              <td class="text-nowrap">
+                <form class="d-inline" method="post" action="/episodes/{{ p.id }}/want">
+                  <input type="hidden" name="want" value="0"><input type="hidden" name="next" value="/queue">
+                  <button class="btn btn-sm btn-outline-secondary py-0">Quitar</button>
+                </form>
+              </td>
+            {% else %}
+              <td>{% if p.series_id %}<a href="/series/{{ p.series_id }}">{{ p.title }}</a>{% else %}{{ p.title }}{% endif %}
+                <div class="small text-secondary">{{ "Película" if p.tipo == "pelicula" else "Serie" }} · {{ p.platform }}{% if p.season or p.number %} · T{{ "%02d"|format(p.season) }}E{{ "%02d"|format(p.number) }}{% endif %}</div></td>
+              <td class="small">{{ p.air_date }}</td>
+              <td>
+                {% if p.status == "pending" %}<span class="sd-badge queued">programado</span>
+                {% elif p.status == "done" %}<span class="sd-badge done">encolado</span>
+                {% else %}<span class="sd-badge skipped">{{ "caducado" if p.status == "expired" else p.status }}</span>{% endif %}
+                {% if p.detail %}<div class="small text-secondary">{{ p.detail }}</div>{% endif %}
+              </td>
+              <td class="text-nowrap">
+                {% if p.status == "pending" %}
+                <form class="d-inline" method="post" action="/scheduled/{{ p.id }}/cancel">
+                  <button class="btn btn-sm btn-outline-secondary py-0">Quitar</button>
+                </form>
+                {% endif %}
+              </td>
+            {% endif %}
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <p class="hint mt-1 mb-0">Se encolan solos (cada 30 min) cuando llega la fecha de emisión y hay enlace, siempre que Auto esté en ▶ Activo.</p>
+  {% else %}
+  <div class="empty">Nada programado. En la ficha de una serie, «Programar» en un capítulo próximo; en Novedades, «Programar» en lo que aún no se ha emitido.</div>
+  {% endif %}
+</section>
+
+<script id="q-init" type="application/json">{{ {"jobs": queue, "stats": stats, "paused": bloqueada}|tojson }}</script>
 {% endblock %}

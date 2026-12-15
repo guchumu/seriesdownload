@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Ajustes · SerieDash{% endblock %}
 {% block content %}
+{% from "_langs.html" import lang_checks %}
 <h1 class="h4 mb-3">Ajustes</h1>
 
 <div class="row g-3">
@@ -17,13 +18,15 @@
           </select>
           <div class="hint mt-1">Altura máxima. Atresplayer/RTVE/Mitele: MP4 H.264 + AAC (si la fuente no lo es, se convierte).</div>
         </div>
-        <div class="col-4">
-          <label class="form-label">Audio</label>
-          <input class="form-control form-control-sm" type="text" name="audio" value="{{ st.audio }}">
+        <div class="col-12">
+          <input type="hidden" name="langs_form" value="1">
+          <label class="form-label mb-1">Pistas de audio (por defecto en series nuevas)</label>
+          {{ lang_checks("audio", st.audio, "g") }}
+          <div class="hint mt-1">Ninguna = la de la fuente. Cada serie lo puede cambiar en su ficha («Perfil de descarga»).</div>
         </div>
-        <div class="col-4">
-          <label class="form-label">Subtítulos</label>
-          <input class="form-control form-control-sm" type="text" name="subs" value="{{ st.subs }}">
+        <div class="col-12">
+          <label class="form-label mb-1">Subtítulos (por defecto, incrustados en el MP4)</label>
+          {{ lang_checks("subs", st.subs, "g") }}
         </div>
         <div class="col-4">
           <label class="form-label">Workers</label>
@@ -32,6 +35,12 @@
         <div class="col-8">
           <label class="form-label">Zona horaria</label>
           <input class="form-control form-control-sm" type="text" name="timezone" value="{{ st.timezone }}">
+        </div>
+        <div class="col-12">
+          <label class="form-label">Clave TMDB (opcional)</label>
+          <input class="form-control form-control-sm" type="text" name="tmdb_api_key" value="{{ st.tmdb_api_key or '' }}"
+                 placeholder="Vacío = solo IMDb" autocomplete="off">
+          <div class="hint mt-1">Año y nota de las películas en Novedades salen de IMDb sin clave; con clave de TMDB se usa como respaldo.</div>
         </div>
 
         <div class="col-12">

@@ -9,7 +9,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import applog, capturas, db
+from . import applog, capturas, db, langs
 
 def _certificado(cfg: dict) -> bytes | None:
     """Certificado de servicio Widevine: de la captura o de una URL."""
@@ -39,21 +39,44 @@ _H264 = "[vcodec~='^(avc|h264)']"
 _AAC = "[acodec~=?'^(mp4a|aac)']"
 
 
-def ytdlp_format(quality: int) -> str:
-    """H.264 + AAC hasta `quality` de alto; si no existe, lo mejor dentro de esa altura."""
+def _lang_filter(code: str) -> str:
+    """Filtro de formato yt-dlp para un idioma («es» casa con es, es-ES y spa)."""
+    return f"[language~='^({re.escape(code)}|{_iso3(code)})']"
+
+
+def ytdlp_format(quality: int, audio_langs: list[str] | None = None) -> str:
+    """H.264 + AAC hasta `quality` de alto; si no existe, lo mejor dentro de esa altura.
+
+    Con idiomas de audio elegidos se piden primero esas pistas (varias = multipista);
+    si la fuente no etiqueta el idioma se cae al formato normal.
+    """
     q = int(quality or 720)
-    return (
+    base = (
         f"bv*[height<={q}]{_H264}+ba{_AAC}"
         f"/b[height<={q}]{_H264}{_AAC}"
         f"/bv*[height<={q}]+ba*/b[height<={q}]/bv*+ba*/b"
     )
+    langs = [code for code in (audio_langs or []) if code != "any"]
+    if not langs:
+        return base
+    first = f"ba{_lang_filter(langs[0])}"
+    pref = [f"bv*[height<={q}]{_H264}+{first}", f"bv*[height<={q}]+{first}"]
+    if len(langs) > 1:
+        multi = "+".join(f"ba{_lang_filter(code)}" for code in langs)
+        pref = [f"bv*[height<={q}]{_H264}+{multi}", f"bv*[height<={q}]+{multi}"] + pref
+    return "/".join(pref) + "/" + base
 
 
-def ytdlp_sort(audio: str = "") -> str:
-    campos = ["vcodec:h264", "acodec:aac"]
-    if audio and audio != "any":
-        campos.insert(0, f"lang:{audio}")
-    return ",".join(campos)
+def ytdlp_sort() -> str:
+    return "vcodec:h264,acodec:aac"
+
+
+def ytdlp_sub_langs(codes: list[str]) -> str:
+    """["es", "en"] → «es.*,spa,en.*,eng» para --sub-langs."""
+    return ",".join(f"{code}.*,{_iso3(code)}" for code in codes)
+
+
+SUB_EXTS = (".srt", ".vtt", ".ass")
 
 
 _TOOLS = Path(__file__).resolve().parent.parent / "tools"
@@ -70,7 +93,8 @@ def _unlink(path: Path) -> None:
 # .part/.ytdl de yt-dlp, pistas sin unir (.f137.mp4), temporales de mezcla,
 # conversión y DRM. El fichero final `<base>.<ext>` nunca encaja.
 _PARTIAL_RE = re.compile(
-    r"\.part(-Frag\d+)?$|\.part\.|\.ytdl$|^\.temp\.\w+$|\.h264aac\.mp4$|^\.(enc|dec)\d+\.mp4$"
+    r"\.part(-Frag\d+)?$|\.part\.|\.ytdl$|^\.temp\.\w+$|\.h264aac\.mp4$|\.subs\.mp4$"
+    r"|^\.(enc|dec)\d+\.mp4$"
     r"|^\.f[\w-]+\.(mp4|m4a|m4v|webm|mkv|ts|mp3|aac|opus)$",
     re.I,
 )
@@ -405,21 +429,26 @@ class Downloader:
 
         outdir.mkdir(parents=True, exist_ok=True)
         quality = int(series.get("quality") or 720)
-        subs = (series.get("subs") or "").strip()
+        sub_langs = langs.parse(series.get("subs"))
+        audio_langs = langs.parse(series.get("audio"))
         cfg = db.platform_config(platform)
 
         cmd = [
             YTDLP, "--no-color", "--newline", "--no-playlist", "--continue",
-            "-f", ytdlp_format(quality),
+            "-f", ytdlp_format(quality, audio_langs),
             "--merge-output-format", "mp4",
             "--retries", "15", "--fragment-retries", "30",
             "--concurrent-fragments", "4",
         ]
+        if len(audio_langs) > 1:
+            cmd += ["--audio-multistreams"]
         cmd += self._ytdlp_session_args(platform, cfg, stream)
-        audio = (series.get("audio") or "").strip()
-        cmd += ["-S", ytdlp_sort(audio)]
-        if subs:
-            cmd += ["--write-subs", "--sub-langs", subs, "--sub-format", "vtt"]
+        cmd += ["-S", ytdlp_sort()]
+        if sub_langs:
+            # --embed-subs sin --write-subs: yt-dlp los mete en el MP4 (mov_text) y borra
+            # los sueltos. Si no puede, quedan sueltos y _embed_sidecar_subs lo reintenta.
+            cmd += ["--sub-langs", ytdlp_sub_langs(sub_langs), "--sub-format", "srt/vtt/best",
+                    "--convert-subs", "srt", "--embed-subs"]
         cmd += ["-o", str(outdir / f"{base}.%(ext)s"), stream]
 
         if job_id in self.cancelled:
@@ -462,25 +491,89 @@ class Downloader:
         if job_id in self.cancelled:
             self._finish_cancel(job_id, ep_id)
             return
-        await self._mark_done(job_id, ep_id, series, episode, final)
+        extra = ""
+        if sub_langs:
+            final, n_subs = await self._embed_sidecar_subs(job_id, final, outdir, base)
+            extra = f" (subtítulos incrustados: {n_subs})" if n_subs else " (sin subtítulos en la fuente)"
+        if job_id in self.cancelled:
+            self._finish_cancel(job_id, ep_id)
+            return
+        await self._mark_done(job_id, ep_id, series, episode, final, extra=extra)
 
-    async def _ensure_h264_aac(self, job_id: int, path: Path) -> Path:
-        """Deja el fichero en MP4 con vídeo H.264 y audio AAC (copia lo que ya cumple)."""
-        ffmpeg = ffmpeg_bin()
+    @staticmethod
+    async def _probe(path: Path) -> str:
+        """Salida de `ffmpeg -i` (vacía si falla)."""
         try:
             proc = await asyncio.create_subprocess_exec(
-                ffmpeg, "-hide_banner", "-i", str(path),
+                ffmpeg_bin(), "-hide_banner", "-i", str(path),
                 stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
             )
             _, err = await asyncio.wait_for(proc.communicate(), timeout=60)
         except (OSError, asyncio.TimeoutError):
+            return ""
+        return (err or b"").decode("utf-8", "replace")
+
+    async def _embed_sidecar_subs(self, job_id: int, path: Path, outdir: Path,
+                                  base: str) -> tuple[Path, int]:
+        """Mete en el MP4 los subtítulos que yt-dlp haya dejado sueltos.
+
+        Devuelve (fichero, nº de pistas de subtítulos dentro). Si ffmpeg no puede,
+        los sueltos se quedan junto al vídeo como último recurso.
+        """
+        sidecars = sorted(p for p in outdir.glob(f"{base}.*")
+                          if p.suffix.lower() in SUB_EXTS and p.is_file())
+        info = await self._probe(path)
+        dentro = len(re.findall(r"Stream #\S+.*?: Subtitle:", info))
+        if not sidecars:
+            return path, dentro
+        if dentro and path.suffix.lower() == ".mp4":
+            for p in sidecars:
+                _unlink(p)
+            return path, dentro
+
+        tmp = path.with_name(path.stem + ".subs.mp4")
+        cmd = [ffmpeg_bin(), "-hide_banner", "-y", "-loglevel", "error", "-i", str(path)]
+        for p in sidecars:
+            cmd += ["-i", str(p)]
+        cmd += ["-map", "0:v", "-map", "0:a?"]
+        for i in range(len(sidecars)):
+            cmd += ["-map", f"{i + 1}:0"]
+        cmd += ["-c", "copy", "-c:s", "mov_text"]
+        for i, p in enumerate(sidecars):
+            lang = _lang_from_name(p.name[len(base):])
+            cmd += [f"-metadata:s:s:{i}", f"language={_iso3(lang)}"]
+        cmd += ["-movflags", "+faststart", str(tmp)]
+        self._push(job_id, f"Incrustando {len(sidecars)} subtítulo(s) en el MP4…")
+        code = await self._spawn(job_id, cmd)
+        if code != 0 or not tmp.is_file() or tmp.stat().st_size < path.stat().st_size * 0.9:
+            _unlink(tmp)
+            db.log(f"No se pudieron incrustar los subtítulos de {path.name}; "
+                   f"se dejan como fichero aparte.", "warn")
+            return path, dentro
+        target = path.with_suffix(".mp4")
+        _replace(tmp, target)
+        if not target.is_file() or tmp.exists():
+            _unlink(tmp)
+            return path, dentro
+        if path != target:
+            _unlink(path)
+        for p in sidecars:
+            _unlink(p)
+        return target, len(sidecars)
+
+    async def _ensure_h264_aac(self, job_id: int, path: Path) -> Path:
+        """Deja el fichero en MP4 con vídeo H.264 y audio AAC (copia lo que ya cumple)."""
+        ffmpeg = ffmpeg_bin()
+        info = await self._probe(path)
+        if not info:
             return path
-        info = (err or b"").decode("utf-8", "replace")
         vcodecs = re.findall(r"Stream #\S+.*?: Video: (\w+)", info)
         acodecs = re.findall(r"Stream #\S+.*?: Audio: (\w+)", info)
+        scodecs = re.findall(r"Stream #\S+.*?: Subtitle: (\w+)", info)
         video_ok = all(c == "h264" for c in vcodecs)
         audio_ok = all(c == "aac" for c in acodecs)
-        if video_ok and audio_ok and path.suffix.lower() == ".mp4":
+        subs_ok = all(c == "mov_text" for c in scodecs)
+        if video_ok and audio_ok and subs_ok and path.suffix.lower() == ".mp4":
             return path
 
         dur = None
@@ -488,17 +581,29 @@ class Downloader:
         if m:
             dur = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
         dst = path.with_name(path.stem + ".h264aac.mp4")
-        cmd = [ffmpeg, "-hide_banner", "-y", "-loglevel", "error", "-nostats",
-               "-progress", "pipe:1", "-i", str(path),
-               "-map", "0:v:0", "-map", "0:a?", "-c", "copy"]
-        if not video_ok:
-            cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"]
-        if not audio_ok:
-            cmd += ["-c:a", "aac", "-b:a", "192k"]
-        cmd += ["-movflags", "+faststart", str(dst)]
+
+        def build(con_subs: bool) -> list[str]:
+            cmd = [ffmpeg, "-hide_banner", "-y", "-loglevel", "error", "-nostats",
+                   "-progress", "pipe:1", "-i", str(path),
+                   "-map", "0:v:0", "-map", "0:a?"]
+            if con_subs:
+                cmd += ["-map", "0:s?"]
+            cmd += ["-c", "copy"]
+            if not video_ok:
+                cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"]
+            if not audio_ok:
+                cmd += ["-c:a", "aac", "-b:a", "192k"]
+            if con_subs:
+                cmd += ["-c:s", "mov_text"]
+            return cmd + ["-movflags", "+faststart", str(dst)]
+
         self._push(job_id, f"Convirtiendo a H.264/AAC (vídeo {','.join(vcodecs) or '?'}, "
                            f"audio {','.join(acodecs) or '?'})…")
-        code = await self._spawn(job_id, cmd, duration=dur)
+        code = await self._spawn(job_id, build(bool(scodecs)), duration=dur)
+        if code != 0 and scodecs:
+            # Subtítulos de imagen (DVB/PGS) no caben en mov_text: mejor sin ellos que nada.
+            self._push(job_id, "Los subtítulos no se pueden pasar a MP4; se convierte sin ellos.")
+            code = await self._spawn(job_id, build(False), duration=dur)
         if code != 0 or not dst.is_file() or dst.stat().st_size < 100_000:
             _unlink(dst)
             db.log(f"No se pudo convertir {path.name} a H.264/AAC; se deja el original.", "warn")
@@ -1577,19 +1682,32 @@ class Downloader:
         return len(pend), n_running, freed
 
     def move_job(self, job_id: int, where: str) -> bool:
-        """Mueve un pendiente: top | up | down | bottom. Renumera solo los pendientes."""
+        """Mueve un pendiente: top | up | down | bottom | before:<id> | after:<id>.
+
+        Renumera solo los pendientes. before/after vienen de arrastrar y soltar.
+        """
+        kind, _, ref = (where or "").partition(":")
         with db.conn() as c:
             c.execute("BEGIN IMMEDIATE")
             rows = c.execute("SELECT id, position FROM jobs WHERE status='pending'"
                              " ORDER BY position, id").fetchall()
             ids = [r["id"] for r in rows]
-            if job_id not in ids or where not in ("top", "up", "down", "bottom"):
+            valido = kind in ("top", "up", "down", "bottom") or (
+                kind in ("before", "after") and ref.isdigit())
+            if job_id not in ids or not valido:
                 c.commit()
                 return False
             i = ids.index(job_id)
             ids.pop(i)
-            j = {"top": 0, "up": max(0, i - 1), "down": min(len(ids), i + 1),
-                 "bottom": len(ids)}[where]
+            if kind in ("before", "after"):
+                ref_id = int(ref)
+                if ref_id not in ids:
+                    c.commit()
+                    return False
+                j = ids.index(ref_id) + (1 if kind == "after" else 0)
+            else:
+                j = {"top": 0, "up": max(0, i - 1), "down": min(len(ids), i + 1),
+                     "bottom": len(ids)}[kind]
             ids.insert(j, job_id)
             start = min((r["position"] for r in rows if r["position"] is not None), default=1)
             c.executemany("UPDATE jobs SET position=? WHERE id=?",
