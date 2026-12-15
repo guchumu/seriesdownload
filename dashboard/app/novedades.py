@@ -2,8 +2,9 @@
 
 Fuentes (sin cookies ni DRM):
   1. Atresplayer U7D por canal y día (Antena 3, laSexta, Neox…).
-  2. Parrilla TVmaze `/schedule?country=ES`.
+  2. Movistar+ EPG (Telecinco/Cuatro/… → Mitele; laSexta refuerzo).
   3. RTVE Play API (vídeos recientes con programa).
+  4. Parrilla TVmaze `/schedule?country=ES` (poco cobertura Mediaset).
 
 Foco: Atresplayer / RTVE / Mitele.
 """
@@ -15,8 +16,8 @@ import re
 import threading
 import time
 import unicodedata
-from dataclasses import dataclass
-from urllib.parse import urljoin
+from dataclasses import dataclass, field
+from urllib.parse import urljoin, quote
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -27,6 +28,11 @@ ATRES_API = "https://api.atresplayer.com"
 ATRES_WEB = "https://www.atresplayer.com"
 TVMAZE_SCHEDULE = "https://api.tvmaze.com/schedule"
 RTVE_VIDEOS = "https://www.rtve.es/api/videos.json"
+MOVISTAR_EPG = (
+    "https://ottcache.dof6.com/movistarplus/webplayer/OTT/epg"
+    "?from={from_ts}&span={span}&channel={channel}"
+    "&version=8&mdrm=true&tlsstream=true&demarcation=18"
+)
 UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
       "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36")
 CACHE_TTL = 900  # 15 min
@@ -52,10 +58,13 @@ PLATAFORMAS: dict[str, str] = {
     "telecinco": "mitele",
     "cuatro": "mitele",
     "fdf": "mitele",
+    "factoría de ficción": "mitele",
+    "factoria de ficcion": "mitele",
     "energy": "mitele",
     "divinity": "mitele",
     "boing": "mitele",
     "be mad": "mitele",
+    "bemad": "mitele",
     "mitele": "mitele",
     "mediaset": "mitele",
     "mediaset infinity": "mitele",
@@ -67,16 +76,41 @@ NOMBRES_FOCO: dict[str, str] = {
     "mitele": "Mitele",
 }
 
-# Ruido habitual en U7D (televenta / casinos / relleno).
+# Canales Movistar+ → (nombre visible, plataforma SerieDash).
+MOVISTAR_CANALES: dict[str, tuple[str, str]] = {
+    "T5": ("Telecinco", "mitele"),
+    "C4": ("Cuatro", "mitele"),
+    "FDFIC": ("FDF", "mitele"),
+    "ENERGY": ("Energy", "mitele"),
+    "DIVINI": ("Divinity", "mitele"),
+    "BOING": ("Boing", "mitele"),
+    "BEMAD": ("Be Mad", "mitele"),
+    "SEXTA": ("laSexta", "atresplayer"),
+}
+
+# Ruido habitual (televenta / casinos / informativos de relleno).
 RUIDO = re.compile(
     r"juwelo|galer[ií]a del coleccionista|sportium|mega casino|"
-    r"casa de juego|pokerstars|televenta|teletienda|"
-    r"pazy:|hor[oó]scopo|el tiempo\b",
+    r"casa de juego|pokerstars|televenta|teletienda|love shopping|"
+    r"miramim[uú]sica|enphorma|pazy:|hor[oó]scopo|"
+    r"el tiempo\b|el tiempo justo|informativos?\b|telediario|"
+    r"el desmarque|noticias\b|matinal\b",
     re.I,
 )
 
-EP_RE = re.compile(r"(?:T|S)?(\d{1,2})\s*[xXeE]\s*(\d{1,3})|Cap[ií]tulo\s+(\d+)", re.I)
-FUENTE_PRIO = {"atresplayer-u7d": 0, "rtve": 1, "tvmaze": 2}
+EP_RE = re.compile(
+    r"(?:T|S)?(\d{1,2})\s*[xXeE]\s*(\d{1,3})"
+    r"|Cap[ií]tulo\s+(\d+)"
+    r"|Episodio\s+(\d+)"
+    r"|\(T(\d+)\)",
+    re.I,
+)
+FUENTE_PRIO = {
+    "atresplayer-u7d": 0,
+    "rtve": 1,
+    "movistar-epg": 2,
+    "tvmaze": 3,
+}
 
 
 @dataclass
@@ -96,6 +130,7 @@ class Novedad:
     emisiones: int = 1
     en_biblioteca: bool = False
     serie_id: int = 0
+    fechas: list[str] = field(default_factory=list)
 
 
 _cache: dict[str, tuple[float, list[Novedad]]] = {}
@@ -139,7 +174,16 @@ def _parse_ep(titulo: str) -> tuple[int, int]:
         return 0, 0
     if m.group(3):
         return 1, int(m.group(3))
+    if m.group(4):
+        return 1, int(m.group(4))
+    if m.group(5):
+        return int(m.group(5)), 0
     return int(m.group(1)), int(m.group(2))
+
+
+def _mitele_busqueda(titulo: str) -> str:
+    q = quote((titulo or "").strip())
+    return f"https://www.mitele.es/?s={q}" if q else "https://www.mitele.es/"
 
 
 def _item_atres(item: dict, canal: str, desde: dt.date, hasta: dt.date) -> Novedad | None:
@@ -361,13 +405,111 @@ def _rtve_recientes(desde: dt.date, hasta: dt.date, timeout: float = 25.0) -> li
     return salida
 
 
+def _movistar_epg(desde: dt.date, hasta: dt.date, timeout: float = 30.0) -> list[Novedad]:
+    """Parrilla Mediaset (y laSexta) vía EPG Movistar+ — sin cookies."""
+    span = max(1, (hasta - desde).days + 1)
+    from_ts = dt.datetime.combine(desde, dt.time.min, tzinfo=TZ_ES).strftime("%Y-%m-%dT%H:%M:%S")
+    headers = {
+        "User-Agent": UA,
+        "Accept": "application/json,*/*",
+        "Accept-Language": "es-ES,es;q=0.9",
+        "Referer": "https://www.movistarplus.es/programacion-tv",
+    }
+    salida: list[Novedad] = []
+    try:
+        with httpx.Client(timeout=timeout, headers=headers, follow_redirects=True) as client:
+            for channel, (canal, plataforma) in MOVISTAR_CANALES.items():
+                url = MOVISTAR_EPG.format(from_ts=from_ts, span=span, channel=channel)
+                try:
+                    resp = client.get(url)
+                except httpx.HTTPError:
+                    continue
+                if resp.status_code >= 400:
+                    continue
+                try:
+                    eventos = resp.json()
+                except ValueError:
+                    continue
+                if not isinstance(eventos, list):
+                    continue
+                for ev in eventos:
+                    serie = (
+                        (ev.get("TituloSerie") or "").strip()
+                        or (ev.get("Titulo") or "").strip()
+                    )
+                    if not serie:
+                        continue
+                    if RUIDO.search(serie) or RUIDO.search(ev.get("Titulo") or ""):
+                        continue
+                    fecha_txt = (ev.get("FechaEmision") or "").strip()
+                    if not fecha_txt:
+                        start_ms = ev.get("FechaHoraInicio")
+                        try:
+                            when = dt.datetime.fromtimestamp(int(start_ms) / 1000, tz=dt.timezone.utc)
+                            fecha_txt = when.astimezone(TZ_ES).date().isoformat()
+                        except (TypeError, ValueError, OSError):
+                            continue
+                    try:
+                        fecha = dt.date.fromisoformat(fecha_txt[:10])
+                    except ValueError:
+                        continue
+                    if fecha < desde or fecha > hasta:
+                        continue
+                    temp_txt = f"{ev.get('Temporada') or ''} {ev.get('TituloEpisodio') or ''} {ev.get('TituloHorLinea2') or ''}"
+                    temporada, numero = _parse_ep(temp_txt)
+                    if not temporada:
+                        temporada, numero = _parse_ep(serie)
+                    cap_bits = []
+                    if temporada or numero:
+                        if temporada and numero:
+                            cap_bits.append(f"T{temporada:02d}E{numero:02d}")
+                        elif temporada:
+                            cap_bits.append(f"T{temporada:02d}")
+                        elif numero:
+                            cap_bits.append(f"E{numero:02d}")
+                    epi = (ev.get("TituloEpisodio") or "").strip().strip('"')
+                    if epi and epi.lower() not in serie.lower():
+                        cap_bits.append(epi)
+                    try:
+                        start_ms = int(ev.get("FechaHoraInicio") or 0)
+                        hora = dt.datetime.fromtimestamp(start_ms / 1000, tz=dt.timezone.utc)
+                        cap_bits.append(hora.astimezone(TZ_ES).strftime("%H:%M"))
+                    except (TypeError, ValueError, OSError):
+                        pass
+                    poster = (ev.get("Imagen") or "").strip()
+                    if not poster:
+                        for im in ev.get("Imagenes") or []:
+                            if isinstance(im, dict) and im.get("uri"):
+                                poster = im["uri"]
+                                break
+                    salida.append(Novedad(
+                        fecha=fecha.isoformat(),
+                        serie=serie,
+                        capitulo=" · ".join(cap_bits) or "Emisión",
+                        temporada=temporada,
+                        numero=numero,
+                        plataforma=plataforma,
+                        canal=canal,
+                        poster=poster,
+                        url=_mitele_busqueda(serie) if plataforma == "mitele" else "",
+                        fuente="movistar-epg",
+                    ))
+    except (httpx.HTTPError, ValueError, TypeError):
+        return salida
+    return salida
+
+
 def _mejor(a: Novedad, b: Novedad) -> Novedad:
     """Elige la ficha más útil al fusionar duplicados."""
     pa, pb = FUENTE_PRIO.get(a.fuente, 9), FUENTE_PRIO.get(b.fuente, 9)
     if pa != pb:
         base, other = (a, b) if pa < pb else (b, a)
     else:
-        base, other = (a, b) if bool(a.poster) >= bool(b.poster) else (b, a)
+        # Preferir la emisión más reciente si empatan.
+        if a.fecha != b.fecha:
+            base, other = (a, b) if a.fecha >= b.fecha else (b, a)
+        else:
+            base, other = (a, b) if bool(a.poster) >= bool(b.poster) else (b, a)
     if not base.poster and other.poster:
         base.poster = other.poster
     if not base.url and other.url:
@@ -376,15 +518,21 @@ def _mejor(a: Novedad, b: Novedad) -> Novedad:
         base.temporada, base.numero = other.temporada, other.numero
         if other.capitulo and "T" in other.capitulo:
             base.capitulo = other.capitulo
+    fechas = sorted({*(a.fechas or [a.fecha]), *(b.fechas or [b.fecha]), a.fecha, b.fecha})
+    base.fechas = fechas
     base.emisiones = (a.emisiones or 1) + (b.emisiones or 1)
+    if fechas:
+        base.fecha = fechas[-1]
     return base
 
 
 def _agrupar(items: list[Novedad], hoy: str) -> list[Novedad]:
-    # 1) Una entrada por programa+día+canal (colapsa reemisiones U7D).
+    # 1) Una entrada por programa+día+canal (colapsa reemisiones del mismo día).
     por_canal: dict[tuple[str, str, str], Novedad] = {}
     for item in items:
         item.estreno = item.fecha > hoy
+        if not item.fechas:
+            item.fechas = [item.fecha]
         key = (item.fecha, _norm(item.serie), _norm(item.canal) or item.plataforma)
         if key in por_canal:
             por_canal[key] = _mejor(por_canal[key], item)
@@ -392,10 +540,20 @@ def _agrupar(items: list[Novedad], hoy: str) -> list[Novedad]:
             item.emisiones = 1
             por_canal[key] = item
 
-    # 2) Si el mismo programa sale el mismo día en U7D y TVmaze, fusionar.
-    por_serie: dict[tuple[str, str, str], Novedad] = {}
+    # 2) Mismo día + misma plataforma (U7D + EPG + TVmaze).
+    por_dia: dict[tuple[str, str, str], Novedad] = {}
     for item in por_canal.values():
         key = (item.fecha, _norm(item.serie), item.plataforma)
+        if key in por_dia:
+            por_dia[key] = _mejor(por_dia[key], item)
+        else:
+            por_dia[key] = item
+
+    # 3) Misma serie+plataforma+canal en el rango → una tarjeta (días agrupados).
+    por_serie: dict[tuple[str, str, str], Novedad] = {}
+    for item in por_dia.values():
+        canal_k = _norm(item.canal) or item.plataforma
+        key = (_norm(item.serie), item.plataforma, canal_k)
         if key in por_serie:
             por_serie[key] = _mejor(por_serie[key], item)
         else:
@@ -403,8 +561,21 @@ def _agrupar(items: list[Novedad], hoy: str) -> list[Novedad]:
 
     agrupados = list(por_serie.values())
     for item in agrupados:
-        if item.emisiones > 1 and "emisiones" not in (item.capitulo or "").lower():
-            item.capitulo = f"{item.emisiones} emisiones · {item.capitulo}"
+        fechas = sorted(set(item.fechas or [item.fecha]))
+        item.fechas = fechas
+        if len(fechas) > 1:
+            rango = f"{fechas[0]} → {fechas[-1]}"
+            pref = f"{len(fechas)} días · {rango}"
+        elif item.emisiones > 1:
+            pref = f"{item.emisiones} emisiones"
+        else:
+            pref = ""
+        if pref:
+            cap = item.capitulo or ""
+            if "días ·" not in cap.lower() and "emisiones" not in cap.lower():
+                item.capitulo = f"{pref} · {cap}" if cap else pref
+        item.fecha = fechas[-1] if fechas else item.fecha
+        item.estreno = item.fecha > hoy
     agrupados.sort(key=lambda n: (n.fecha, n.canal.lower(), n.serie.lower()), reverse=True)
     return agrupados
 
@@ -417,7 +588,7 @@ def canales_disponibles(items: list[Novedad]) -> list[str]:
 def novedades(desde: int = -3, hasta: int = 3) -> list[Novedad]:
     """Emisiones entre hoy+desde y hoy+hasta (días). Cacheado."""
     hoy = dt.date.today()
-    clave = f"es2:{desde}:{hasta}:{hoy.isoformat()}"
+    clave = f"es3:{desde}:{hasta}:{hoy.isoformat()}"
     with _lock:
         guardado = _cache.get(clave)
         if guardado and time.time() - guardado[0] < CACHE_TTL:
@@ -428,6 +599,7 @@ def novedades(desde: int = -3, hasta: int = 3) -> list[Novedad]:
 
     items: list[Novedad] = []
     items.extend(_atres_u7d(d0, d1))
+    items.extend(_movistar_epg(d0, d1))
     items.extend(_rtve_recientes(d0, d1))
     for delta in range(desde, hasta + 1):
         items.extend(_tvmaze_es(hoy + dt.timedelta(days=delta)))

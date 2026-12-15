@@ -1000,10 +1000,10 @@ async def novedades_page(request: Request, dias: int = 3, plataforma: str = "",
     items = await asyncio.to_thread(novedades_mod.novedades, -dias, dias)
     items = [n for n in items if n.plataforma in db.FOCO_KEYS]
     canales = novedades_mod.canales_disponibles(items)
-    if plataforma:
-        items = [n for n in items if n.plataforma == plataforma]
     if canal:
         items = [n for n in items if (n.canal or "").lower() == canal.lower()]
+    elif plataforma:
+        items = [n for n in items if n.plataforma == plataforma]
 
     mis_series = {
         (s["title"] or "").lower(): s

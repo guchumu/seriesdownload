@@ -25,7 +25,7 @@
   </form>
 </div>
 
-<p class="hint mb-3">Atresplayer U7D, RTVE y parrilla TVmaze ES. Un programa = una tarjeta al día.</p>
+<p class="hint mb-3">Atresplayer U7D, Mitele (Telecinco/Cuatro…), RTVE. Misma serie = una tarjeta (días agrupados). Filtra por canal para laSexta, Telecinco, etc.</p>
 
 {% if items %}
 <div class="novedades">
@@ -48,11 +48,18 @@
         </div>
         <div class="nov-ep">{{ n.capitulo }}</div>
         <div class="d-flex flex-wrap gap-1 align-items-center mt-1">
-          <span class="sd-pill">{{ n.canal or nombres.get(n.plataforma, n.plataforma) }}</span>
-          <span class="sd-pill">{{ n.fecha }}</span>
+          <span class="sd-pill">{{ nombres.get(n.plataforma, n.plataforma) }}</span>
+          <span class="sd-pill">{{ n.canal }}</span>
+          {% if n.fechas and n.fechas|length > 1 %}
+            <span class="sd-pill">{{ n.fechas[0] }} → {{ n.fechas[-1] }}</span>
+          {% else %}
+            <span class="sd-pill">{{ n.fecha }}</span>
+          {% endif %}
           {% if n.estreno %}<span class="sd-badge queued">próximo</span>{% endif %}
           {% if n.en_biblioteca %}<span class="sd-badge done">biblioteca</span>{% endif %}
-          {% if n.url and not n.en_biblioteca and n.plataforma in ['atresplayer','rtve','mitele'] %}
+          {% if n.url and not n.en_biblioteca and n.plataforma in ['atresplayer','rtve','mitele'] and n.fuente == 'movistar-epg' %}
+            <a class="btn btn-sm btn-outline-secondary py-0" href="{{ n.url }}" target="_blank" rel="noopener">Buscar en Mitele</a>
+          {% elif n.url and not n.en_biblioteca and n.plataforma in ['atresplayer','rtve','mitele'] %}
             <a class="btn btn-sm btn-outline-secondary py-0" href="/add?platform={{ n.plataforma }}&prefill={{ n.url|urlencode }}">Añadir</a>
           {% elif n.url %}
             <a class="btn btn-sm btn-outline-secondary py-0" href="{{ n.url }}" target="_blank" rel="noopener">Abrir</a>
