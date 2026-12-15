@@ -35,6 +35,9 @@ class BasePlugin:
     name = ""
     kind = "download"          # download | track
     can_browse = True
+    # browse() devuelve el catálogo entero con external_id estables: lo que no salga
+    # ya no existe y se puede limpiar al comprobar.
+    full_listing = False
 
     def __init__(self, platform: dict):
         self.platform = platform

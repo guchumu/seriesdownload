@@ -31,7 +31,7 @@ from . import router
 from . import db, notify, plugins, scheduler, service
 from .downloader import downloader, human_size
 
-APP_VERSION = "2026-12-15.21"
+APP_VERSION = "2026-12-15.22"
 
 # Sirve para saber exactamente qué código corre en el contenedor, sin depender
 # del número de versión (que se olvida de subir).
@@ -53,6 +53,7 @@ FEATURES = [
     "idiomas_casillas",   # audio/subtítulos por casillas (serie y Ajustes)
     "programados",        # «próximo» → se encola solo al emitirse
     "notas_peliculas",    # año + nota IMDb (TMDB opcional) en Novedades
+    "reparar_temporadas",  # botón en la ficha + Comprobar recoloca por external_id
 ]
 
 BASE = Path(__file__).resolve().parent
@@ -248,6 +249,15 @@ async def series_check(sid: int):
         return back(f"/series/{sid}", err=str(exc)[:300])
     pausa = "" if res.get("auto_on", True) else " (Auto pausada en esta serie)"
     return back(f"/series/{sid}", msg=f"{res['new']} nuevos, {res['queued']} en cola{pausa}")
+
+
+@app.post("/series/{sid}/repair")
+async def series_repair(sid: int):
+    try:
+        resumen = await service.repair_series(sid)
+    except plugins.PluginError as exc:
+        return back(f"/series/{sid}", err=str(exc)[:300])
+    return back(f"/series/{sid}", msg=resumen[:600])
 
 
 def _aviso_parado() -> str:

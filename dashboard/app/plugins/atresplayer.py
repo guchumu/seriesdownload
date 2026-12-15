@@ -159,6 +159,7 @@ class AtresplayerPlugin(BasePlugin):
     key = "atresplayer"
     name = "Atresplayer"
     kind = "download"
+    full_listing = True
 
     def _cookies(self) -> str:
         if self.cfg.get("cookie"):

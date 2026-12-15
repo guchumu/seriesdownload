@@ -54,6 +54,11 @@
             <form method="post" action="/series/{{ s.id }}/check" class="d-inline">
               <button class="btn btn-sm btn-primary">Comprobar</button>
             </form>
+            <form method="post" action="/series/{{ s.id }}/repair" class="d-inline"
+                  onsubmit="return confirm('¿Reparar temporadas? Cada capítulo vuelve a la temporada y número que da ahora la plataforma; se borran duplicados y capítulos que ya no existen (nunca los bajados ni los que estén en cola).')">
+              <button class="btn btn-sm btn-outline-warning"
+                      title="Recoloca cada capítulo según la plataforma y borra duplicados">Reparar temporadas</button>
+            </form>
             {% if s.platform_kind == 'download' %}
             <form method="post" action="/series/{{ s.id }}/download" class="d-inline">
               <button class="btn btn-sm btn-outline-light">Descargar pendientes</button>

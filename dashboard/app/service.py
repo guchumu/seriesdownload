@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import re
+from collections import Counter
+
 from . import db, notify, plugins
 from .downloader import downloader, human_size
 
@@ -37,86 +40,197 @@ def episodes_of(series_id: int) -> list[dict]:
     )
 
 
-def _remap_by_external_id(series_id: int, infos) -> None:
-    """Si la plataforma renumera (p.ej. temporadas por año), mueve cada fila a su nuevo
-    hueco según external_id para que estado, descarga y cola sigan al capítulo correcto."""
-    destino = {ep.external_id: (ep.season, ep.number) for ep in infos if ep.external_id}
-    if not destino:
-        return
-    rows = db.q("SELECT id, season, number, external_id, status, got FROM episodes"
-                " WHERE series_id=? ORDER BY id", (series_id,))
-
-    def libre_de_estado(r: dict) -> bool:
-        return not r["got"] and r["status"] in ("new", "tracked", "error", "skipped")
-
-    # Un reescaneo antiguo que solo casaba por hueco pudo dejar el mismo capítulo en dos
-    # filas (la vieja en el hueco equivocado y otra nueva en el bueno). Se queda una: la
-    # que tenga algo bajado o en cola y, a igualdad, la que ya está en su sitio.
-    por_eid: dict[str, list[dict]] = {}
-    for r in rows:
-        eid = r["external_id"] or ""
-        if eid in destino:
-            por_eid.setdefault(eid, []).append(r)
-    duplicados: set[int] = set()
-    elegidas: list[dict] = []
-    for eid, grupo in por_eid.items():
-        grupo.sort(key=lambda r: (libre_de_estado(r),
-                                  (r["season"], r["number"]) != destino[eid]))
-        elegidas.append(grupo[0])
-        duplicados.update(r["id"] for r in grupo[1:] if libre_de_estado(r))
-    rows = [r for r in rows if r["id"] not in duplicados]
-
-    por_hueco = {(r["season"], r["number"]): r for r in rows}
-    movers: dict[int, tuple[int, int]] = {}
-    for r in elegidas:
-        hueco = destino[r["external_id"]]
-        if (r["season"], r["number"]) != hueco:
-            movers[r["id"]] = hueco
-    for rid in duplicados:
-        db.x("DELETE FROM episodes WHERE id=?", (rid,))
-    if duplicados:
-        db.log(f"Serie {series_id}: {len(duplicados)} capítulos duplicados eliminados", "info",
-               f"/series/{series_id}")
-    if not movers:
-        return
-
-    # El hueco destino puede estar ocupado por un capítulo que ya no lista la plataforma:
-    # se borra si no tiene nada bajado ni en cola; si no, ese capítulo no se mueve.
-    borrar: set[int] = set()
-    cambiado = True
-    while cambiado:
-        cambiado = False
-        borrar.clear()
-        for rid, hueco in list(movers.items()):
-            ocupante = por_hueco.get(hueco)
-            if not ocupante or ocupante["id"] in movers:
-                continue
-            if libre_de_estado(ocupante) and (ocupante["external_id"] or "") not in destino:
-                borrar.add(ocupante["id"])
-            else:
-                del movers[rid]
-                cambiado = True
-
-    for rid in borrar:
-        db.x("DELETE FROM episodes WHERE id=?", (rid,))
-    for rid in movers:
-        db.x("UPDATE episodes SET season=?, number=0 WHERE id=?", (-rid, rid))
-    for rid, (season, number) in movers.items():
-        db.x("UPDATE episodes SET season=?, number=?, updated_at=? WHERE id=?",
-             (season, number, db.now(), rid))
-    db.log(f"Serie {series_id}: {len(movers)} capítulos renumerados por la plataforma", "info",
-           f"/series/{series_id}")
+_YEAR_RE = re.compile(r"\b(19[5-9]\d|20\d\d)\b")
+_EP_NUM_RE = re.compile(r"(?:Cap[ií]tulo\s+|Programa\s+|\bP)(\d+)\b", re.I)
+_LIBRE = ("new", "tracked", "error", "skipped")
 
 
-def upsert_episodes(series_id: int, infos, track: bool) -> list:
+def _year_of(title: str | None) -> int | None:
+    m = _YEAR_RE.search(title or "")
+    return int(m.group(1)) if m else None
+
+
+def _title_key(title: str | None) -> str:
+    return " ".join((title or "").lower().split())
+
+
+def _year_seasons(pares) -> dict[int, int]:
+    """{año: temporada} cuando las temporadas van por año («La Voz 2019» … «La Voz 2026»):
+    cada temporada tiene un año mayoritario en sus títulos y ninguno se repite."""
+    total: Counter = Counter()
+    anios: dict[int, Counter] = {}
+    for season, title in pares:
+        total[season] += 1
+        y = _year_of(title)
+        if y:
+            anios.setdefault(season, Counter())[y] += 1
+    out: dict[int, int] = {}
+    for season, n in total.items():
+        if season not in anios:
+            return {}
+        year, veces = anios[season].most_common(1)[0]
+        if veces * 2 < n or year in out:
+            return {}
+        out[year] = season
+    return out if len(out) >= 2 else {}
+
+
+def _con_estado(r: dict) -> bool:
+    """Bajado, con fichero o en la cola: no se borra nunca."""
+    return (bool(r["got"]) or bool(r["file"]) or r["status"] not in _LIBRE
+            or r["job_status"] in ("pending", "running"))
+
+
+def reconcile_episodes(series_id: int, infos, completa: bool) -> dict:
+    """Coloca cada capítulo en el hueco (temporada, número) que dice la lista fresca de la
+    plataforma, casando por external_id y nunca por el hueco que tuviera guardado.
+
+    - Mismo external_id en varias filas: se queda la mejor (bajada > en cola > en su sitio)
+      y hereda la cola de las demás, que se borran aunque estuvieran en cola.
+    - Fila sin external_id conocido pero con el mismo título que un capítulo sin fila: se
+      adopta (la plataforma cambió el id).
+    - completa=True (la plataforma lista todo): lo que ya no sale se borra si no tiene nada
+      bajado ni en cola; si lo tiene y su título lleva el año de una temporada por años,
+      va a esa temporada.
+    """
+    stats = {"duplicados": 0, "huerfanos": 0, "movidos": 0}
     infos = list(infos)
-    _remap_by_external_id(series_id, infos)
+    destino: dict[str, tuple[int, int]] = {}
+    usados: set[tuple[int, int]] = set()
+    for ep in infos:
+        hueco = (ep.season, ep.number)
+        if ep.external_id and ep.external_id not in destino and hueco not in usados:
+            destino[ep.external_id] = hueco
+            usados.add(hueco)
+    if not destino:
+        return stats
+    veces_titulo = Counter(_title_key(ep.title) for ep in infos)
+    titulo_eid = {_title_key(ep.title): ep.external_id for ep in infos
+                  if ep.external_id in destino and _title_key(ep.title)
+                  and veces_titulo[_title_key(ep.title)] == 1}
+    temporadas = {s for s, _ in destino.values()}
+    por_anio = _year_seasons((ep.season, ep.title) for ep in infos) if completa else {}
+
+    with db.conn() as c:
+        rows = [dict(r) for r in c.execute(
+            "SELECT e.id, e.season, e.number, e.title, e.external_id, e.status, e.got, e.file,"
+            " j.status AS job_status FROM episodes e LEFT JOIN jobs j ON j.episode_id=e.id"
+            " WHERE e.series_id=? ORDER BY e.id", (series_id,))]
+        actual = {r["id"]: (r["season"], r["number"]) for r in rows}
+
+        grupos: dict[str, list[dict]] = {}
+        for r in rows:
+            if (r["external_id"] or "") in destino:
+                grupos.setdefault(r["external_id"], []).append(r)
+        huerfanos = [r for r in rows if (r["external_id"] or "") not in destino]
+        eid_de_hueco = {h: eid for eid, h in destino.items()}
+        for r in sorted(huerfanos, key=lambda r: (not _con_estado(r), r["id"])):
+            eid = titulo_eid.get(_title_key(r["title"]))
+            m = _EP_NUM_RE.search(r["title"] or "")
+            if not eid and m and _year_of(r["title"]) in por_anio:
+                eid = eid_de_hueco.get((por_anio[_year_of(r["title"])], int(m.group(1))))
+            if eid and eid not in grupos:
+                c.execute("UPDATE episodes SET external_id=? WHERE id=?", (eid, r["id"]))
+                r["external_id"] = eid
+                grupos[eid] = [r]
+        huerfanos = [r for r in huerfanos if (r["external_id"] or "") not in destino]
+
+        def puntos(r: dict, hueco: tuple[int, int]) -> tuple:
+            return (r["job_status"] == "running",
+                    bool(r["got"]) or r["status"] == "done",
+                    bool(r["file"]),
+                    r["job_status"] == "pending" or r["status"] in ("queued", "downloading"),
+                    r["status"] == "skipped",
+                    (r["season"], r["number"]) == hueco,
+                    -r["id"])
+
+        # Una fila bajándose ahora mismo no se toca: el descargador ya leyó su hueco.
+        final: dict[int, tuple[int, int]] = {}
+        for eid, grupo in grupos.items():
+            hueco = destino[eid]
+            grupo.sort(key=lambda r: puntos(r, hueco), reverse=True)
+            buena = grupo[0]
+            final[buena["id"]] = actual[buena["id"]] if buena["job_status"] == "running" else hueco
+            for r in grupo[1:]:
+                if r["job_status"] == "running":
+                    final[r["id"]] = actual[r["id"]]
+                    continue
+                if r["job_status"] and not buena["job_status"]:
+                    c.execute("UPDATE jobs SET episode_id=? WHERE episode_id=?",
+                              (buena["id"], r["id"]))
+                    buena["job_status"] = r["job_status"]
+                    if buena["status"] in _LIBRE and r["status"] not in _LIBRE:
+                        c.execute("UPDATE episodes SET status=? WHERE id=?",
+                                  (r["status"], buena["id"]))
+                        buena["status"] = r["status"]
+                c.execute("DELETE FROM jobs WHERE episode_id=?", (r["id"],))
+                c.execute("DELETE FROM episodes WHERE id=?", (r["id"],))
+                stats["duplicados"] += 1
+
+        reservados = set(final.values())
+        ocupados = reservados | set(destino.values())
+        for r in huerfanos:
+            s, n = actual[r["id"]]
+            if not _con_estado(r) and (completa and s in temporadas
+                                       or not completa and (s, n) in reservados):
+                c.execute("DELETE FROM jobs WHERE episode_id=?", (r["id"],))
+                c.execute("DELETE FROM episodes WHERE id=?", (r["id"],))
+                stats["huerfanos"] += 1
+                continue
+            if completa and r["job_status"] != "running":
+                s = por_anio.get(_year_of(r["title"]), s)
+                if (s, n) in ocupados:
+                    n = max((m for t, m in ocupados if t == s), default=0) + 1
+            final[r["id"]] = (s, n)
+            ocupados.add((s, n))
+
+        # Si dos filas acaban en el mismo hueco (un capítulo bajándose ahora mismo, o uno
+        # con estado que no se puede reubicar), las que se movían se quedan donde estaban.
+        while True:
+            cuenta = Counter(final.values())
+            choques = [rid for rid, h in final.items()
+                       if cuenta[h] > 1 and h != actual[rid]]
+            if not choques:
+                break
+            for rid in choques:
+                final[rid] = actual[rid]
+
+        mover = {rid: h for rid, h in final.items() if h != actual[rid]}
+        for rid in mover:
+            c.execute("UPDATE episodes SET season=?, number=0 WHERE id=?", (-rid, rid))
+        for rid, (season, number) in mover.items():
+            c.execute("UPDATE episodes SET season=?, number=?, updated_at=? WHERE id=?",
+                      (season, number, db.now(), rid))
+        stats["movidos"] = len(mover)
+
+    partes = [f"{stats['duplicados']} duplicados eliminados" if stats["duplicados"] else "",
+              f"{stats['huerfanos']} que ya no lista la plataforma eliminados"
+              if stats["huerfanos"] else "",
+              f"{stats['movidos']} recolocados en su temporada" if stats["movidos"] else ""]
+    if any(partes):
+        db.log(f"Serie {series_id}: " + ", ".join(p for p in partes if p), "info",
+               f"/series/{series_id}")
+    return stats
+
+
+def upsert_episodes(series_id: int, infos, track: bool, completa: bool = False) -> list:
+    infos = list(infos)
+    reconcile_episodes(series_id, infos, completa)
     new = []
     for ep in infos:
-        row = db.one(
-            "SELECT id FROM episodes WHERE series_id=? AND season=? AND number=?",
-            (series_id, ep.season, ep.number),
-        )
+        row = None
+        if ep.external_id:
+            row = db.one("SELECT id FROM episodes WHERE series_id=? AND external_id=?"
+                         " ORDER BY id LIMIT 1", (series_id, ep.external_id))
+        if not row:
+            row = db.one(
+                "SELECT id, external_id FROM episodes WHERE series_id=? AND season=? AND number=?",
+                (series_id, ep.season, ep.number),
+            )
+            # Hueco ocupado por otro capítulo que no se pudo mover (p.ej. bajándose ahora):
+            # pisarlo duplicaría ese capítulo; se coloca en la próxima comprobación.
+            if row and completa and row["external_id"] and ep.external_id:
+                continue
         if row:
             db.x(
                 "UPDATE episodes SET title=?, air_date=?, external_id=?, url=?, updated_at=?"
@@ -240,7 +354,8 @@ async def add_series(platform_key: str, url: str) -> dict:
         )
         created = True
 
-    nuevos = upsert_episodes(series_id, info.episodes, track=(platform["kind"] != "download"))
+    nuevos = upsert_episodes(series_id, info.episodes, track=(platform["kind"] != "download"),
+                             completa=plugin.full_listing)
     new = len(nuevos)
     db.log(
         f"Añadida {info.title} ({platform['name']}) con {len(info.episodes)} capitulos",
@@ -260,7 +375,8 @@ async def refresh_series(series_id: int) -> dict:
     platform = db.one("SELECT * FROM platforms WHERE key=?", (series["platform_key"],))
     plugin = plugins.get(platform)
     infos = await plugin.refresh(series)
-    nuevos = upsert_episodes(series_id, infos, track=(platform["kind"] != "download"))
+    nuevos = upsert_episodes(series_id, infos, track=(platform["kind"] != "download"),
+                             completa=plugin.full_listing)
     new = len(nuevos)
     db.x("UPDATE series SET last_check=? WHERE id=?", (db.now(), series_id))
     queued = 0
@@ -292,6 +408,64 @@ async def refresh_series(series_id: int) -> dict:
         if notify.configured():
             await notify.send(msg)
     return {"new": new, "queued": queued, "total": len(infos), "auto_on": serie_activa}
+
+
+def _infos_from_titles(series_id: int) -> list:
+    """Sin plataforma: reconstruye los huecos desde lo guardado. Si casi todos los títulos
+    llevan año, el más viejo es la T1; el número sale de «P12» / «Capítulo 12»."""
+    rows = db.q("SELECT id, season, number, title, external_id FROM episodes"
+                " WHERE series_id=? AND IFNULL(external_id,'')!='' ORDER BY id", (series_id,))
+    anios = sorted({y for y in (_year_of(r["title"]) for r in rows) if y})
+    con_anio = sum(1 for r in rows if _year_of(r["title"]))
+    por_anio = ({y: i for i, y in enumerate(anios, start=1)}
+                if len(anios) >= 2 and con_anio * 10 >= len(rows) * 8 else {})
+    infos, vistos, usados = [], set(), set()
+    for r in rows:
+        if r["external_id"] in vistos:
+            continue
+        vistos.add(r["external_id"])
+        season = por_anio.get(_year_of(r["title"]), r["season"])
+        m = _EP_NUM_RE.search(r["title"] or "")
+        number = int(m.group(1)) if m and por_anio else r["number"]
+        if (season, number) in usados:
+            number = max(n for s, n in usados if s == season) + 1
+        usados.add((season, number))
+        infos.append(plugins.EpisodeInfo(season=season, number=number, title=r["title"] or "",
+                                         external_id=r["external_id"]))
+    return infos
+
+
+async def repair_series(series_id: int) -> str:
+    """«Reparar temporadas»: deja la serie exactamente como la lista ahora la plataforma
+    (por external_id), borra duplicados y lo que ya no existe sin nada bajado ni en cola."""
+    series = get_series(series_id)
+    if not series:
+        raise plugins.PluginError("Serie no encontrada.")
+    platform = db.one("SELECT * FROM platforms WHERE key=?", (series["platform_key"],))
+    antes = db.one("SELECT COUNT(*) AS n FROM episodes WHERE series_id=?", (series_id,))["n"]
+    origen = "la plataforma"
+    try:
+        infos = await plugins.get(platform).refresh(series)
+    except plugins.PluginError as exc:
+        db.log(f"Reparar {series['title']}: sin plataforma ({exc}); se usan los títulos", "warn",
+               f"/series/{series_id}")
+        infos = []
+    if infos:
+        st = reconcile_episodes(series_id, infos, completa=True)
+        upsert_episodes(series_id, infos, track=(platform["kind"] != "download"), completa=True)
+        db.x("UPDATE series SET last_check=? WHERE id=?", (db.now(), series_id))
+    else:
+        origen = "los títulos guardados"
+        st = reconcile_episodes(series_id, _infos_from_titles(series_id), completa=False)
+    despues = db.one("SELECT COUNT(*) AS n FROM episodes WHERE series_id=?", (series_id,))["n"]
+    temps = db.q("SELECT season, COUNT(*) AS n FROM episodes WHERE series_id=?"
+                 " GROUP BY season ORDER BY season", (series_id,))
+    resumen = (f"Temporadas reparadas según {origen}: {antes} → {despues} capítulos"
+               f" ({st['duplicados']} duplicados y {st['huerfanos']} sobrantes borrados,"
+               f" {st['movidos']} recolocados). "
+               + " · ".join(f"T{t['season']}: {t['n']}" for t in temps))
+    db.log(f"{series['title']}: {resumen}", "ok", f"/series/{series_id}")
+    return resumen
 
 
 AUTO_LABELS = {"play": "activo", "pause": "pausado", "stop": "parado"}
