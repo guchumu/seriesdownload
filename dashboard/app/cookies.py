@@ -66,8 +66,11 @@ def is_netscape(text: str) -> bool:
     return False
 
 
-def to_netscape(text: str, domain_hint: str = "") -> str:
+def to_netscape(text: str, domain_hint: str | list[str] = "") -> str:
     """Convierte JSON (Cookie-Editor) o Netscape a cookies.txt válido para yt-dlp."""
+    hints = [domain_hint] if isinstance(domain_hint, str) else list(domain_hint or [])
+    hints = [h for h in hints if h]
+    domain_hint = hints[0] if hints else ""
     if is_netscape(text):
         return text if text.endswith("\n") else text + "\n"
 
@@ -106,17 +109,16 @@ def to_netscape(text: str, domain_hint: str = "") -> str:
 
     # Cabecera Cookie: a=b; c=d
     if "=" in stripped and "\t" not in stripped:
-        dom = domain_hint.lstrip(".") or "localhost"
-        if not dom.startswith("."):
-            dom = "." + dom
+        doms = ["." + h.lstrip(".") for h in hints] or [".localhost"]
         for part in stripped.split(";"):
             part = part.strip()
             if "=" not in part:
                 continue
             name, value = part.split("=", 1)
-            lines.append(
-                f"{dom}\tTRUE\t/\tFALSE\t0\t{name.strip()}\t{value.strip()}"
-            )
+            for dom in doms:
+                lines.append(
+                    f"{dom}\tTRUE\t/\tFALSE\t0\t{name.strip()}\t{value.strip()}"
+                )
         return "\n".join(lines) + "\n"
 
     return "\n".join(lines) + "\n"

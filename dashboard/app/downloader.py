@@ -412,6 +412,8 @@ class Downloader:
             referer = "https://www.atresplayer.com/"
         elif key == "rtve" or "rtve.es" in (stream or ""):
             referer = "https://www.rtve.es/"
+        elif "mediasetinfinity" in (stream or ""):
+            referer = "https://www.mediasetinfinity.es/"
         elif key == "mitele" or "mitele" in (stream or ""):
             referer = "https://www.mitele.es/"
         if referer:
@@ -431,7 +433,7 @@ class Downloader:
         domain_hint = {
             "atresplayer": "atresplayer.com",
             "rtve": "rtve.es",
-            "mitele": "mitele.es",
+            "mitele": ["mitele.es", "mediasetinfinity.es"],
         }.get(key, "")
 
         raw = ""

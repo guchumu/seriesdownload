@@ -46,7 +46,7 @@ BASE = Path(__file__).resolve().parent
 COOKIE_DOMAIN = {
     "atresplayer": ["atresplayer.com"],
     "rtve": ["rtve.es"],
-    "mitele": ["mitele.es"],
+    "mitele": ["mitele.es", "mediasetinfinity.es", "mediaset.es"],
     "netflix": ["netflix.com"],
     "prime": ["primevideo.com", "amazon."],
     "disney": ["disneyplus.com", "bamgrid.com"],
