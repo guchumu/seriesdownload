@@ -51,10 +51,12 @@ def ytdlp_format(quality: int, audio_langs: list[str] | None = None) -> str:
     si la fuente no etiqueta el idioma se cae al formato normal.
     """
     q = int(quality or 720)
+    # Ninguna alternativa puede quedarse en solo audio: «b» a secas cae en audio
+    # cuando la fuente no lista vídeo, de ahí el [vcodec!=?none] final.
     base = (
         f"bv*[height<={q}]{_H264}+ba{_AAC}"
         f"/b[height<={q}]{_H264}{_AAC}"
-        f"/bv*[height<={q}]+ba*/b[height<={q}]/bv*+ba*/b"
+        f"/bv*[height<={q}]+ba*/b[height<={q}]/bv*+ba*/b[vcodec!=?none]"
     )
     langs = [code for code in (audio_langs or []) if code != "any"]
     if not langs:
@@ -77,6 +79,113 @@ def ytdlp_sub_langs(codes: list[str]) -> str:
 
 
 SUB_EXTS = (".srt", ".vtt", ".ass")
+
+UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+      "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36")
+
+# Carpeta del asset en los CDN de Atresmedia (…/<UUID>/hls.smil/…, …/<UUID>/smooth.smil/…).
+# Junto a ella está <idioma>.vtt entero; el que anuncia el HLS es una lista de
+# trozos que yt-dlp guarda tal cual y luego no se puede incrustar.
+# El HLS HEVC/CMAF no publica ese VTT (404): ahí se deja que yt-dlp pida los del manifiesto.
+_ATRES_ASSET_RE = re.compile(
+    r"^(https?://[^/?#]*atresmedia\.com/[^?#]*?/"
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/)", re.I)
+
+
+def atres_sub_url(stream: str, lang: str) -> str | None:
+    raw = stream or ""
+    low = raw.lower()
+    if "/hevc/" in low or "/cmaf/" in low:
+        return None
+    m = _ATRES_ASSET_RE.match(raw)
+    return f"{m.group(1)}{lang}.vtt" if m else None
+
+
+def _fetch_atres_subs(stream: str, codes: list[str], outdir: Path, base: str) -> list[Path]:
+    """Baja <asset>/<idioma>.vtt de Atresmedia como <base>.<idioma>.vtt."""
+    import httpx
+
+    out: list[Path] = []
+    headers = {"User-Agent": UA, "Referer": "https://www.atresplayer.com/"}
+    with httpx.Client(timeout=30, follow_redirects=True, headers=headers) as client:
+        for code in codes:
+            url = atres_sub_url(stream, code)
+            if not url:
+                break
+            try:
+                r = client.get(url)
+            except httpx.HTTPError:
+                continue
+            if r.status_code != 200 or b"-->" not in r.content[:4000]:
+                continue
+            dst = outdir / f"{base}.{code}.vtt"
+            try:
+                dst.write_bytes(r.content)
+            except OSError:
+                continue
+            out.append(dst)
+    return out
+
+
+def _is_subtitle_text(path: Path) -> bool:
+    """False si el «subtítulo» es otra cosa (p.ej. una lista HLS de trozos .vtt)."""
+    try:
+        head = path.read_bytes()[:8000]
+    except OSError:
+        return False
+    return b"-->" in head or (path.suffix.lower() == ".ass" and b"Dialogue:" in head)
+
+
+def fmt_eta(seconds: float) -> str:
+    s = max(0, int(seconds))
+    h, rem = divmod(s, 3600)
+    m, s = divmod(rem, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m:02d}:{s:02d}"
+
+
+def _size(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 0
+
+
+def _line_has_drm(line: str) -> bool:
+    """True si yt-dlp/ffmpeg tropieza con un HLS FairPlay (SAMPLE-AES)."""
+    low = (line or "").lower()
+    return (
+        "drm protected" in low
+        or "sample-aes" in low
+        or "skd://" in low
+        or "unable to open key file" in low
+    )
+
+
+def _parse_duration(info: str) -> float | None:
+    m = re.search(r"Duration: (\d+):(\d+):(\d+(?:\.\d+)?)", info or "")
+    if not m:
+        return None
+    dur = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+    return dur or None
+
+
+# Líneas de yt-dlp que marcan en qué está (para la fase que se ve en la cola).
+_YT_FORMATS_RE = re.compile(r"^\[info\] .*: Downloading \d+ format\(s\): (\S+)")
+_YT_DEST_RE = re.compile(r"^\[download\] Destination: (.+)$")
+_YT_DONE_RE = re.compile(r"^\[download\] (.+) has already been downloaded")
+# Pasos de ffmpeg dentro de yt-dlp: escriben en <fichero>.temp.<ext> y no informan.
+# Merger/Fixup/Metadata citan la ruta; Remuxer/Convertor usan «Destination: ruta».
+_YT_PP_RE = re.compile(
+    r'^\[(Merger|EmbedSubtitle|Fixup\w+|VideoRemuxer|VideoConvertor|Metadata)\] '
+    r'(?:.*?"([^"]+)"|.*?Destination:\s*(.+))\s*$')
+_YT_PP_LABELS = {
+    "Merger": "Mezclando audio y vídeo",
+    "EmbedSubtitle": "Incrustando subtítulos",
+    "VideoRemuxer": "Remuxando a MP4",
+    "VideoConvertor": "Codificando vídeo",
+    "Metadata": "Escribiendo metadatos",
+}
+_SIDE_EXTS = {".vtt", ".srt", ".ass", ".ttml", ".json3", ".srv3", ".dfxp", ".jpg", ".webp", ".png"}
 
 
 _TOOLS = Path(__file__).resolve().parent.parent / "tools"
@@ -276,6 +385,11 @@ def export_dir() -> Path | None:
     return Path(raw).expanduser()
 
 
+def export_season_dir(dest_root: Path, series: dict, episode: dict) -> Path:
+    serie = safe_name(series.get("title") or "Serie")
+    return dest_root / serie / f"Season {int(episode.get('season') or 1)}"
+
+
 def relocate_download(final: Path, series: dict, episode: dict) -> Path:
     """Si hay export_dir, mueve el vídeo (y sidecars) a la carpeta compartida.
 
@@ -290,9 +404,7 @@ def relocate_download(final: Path, series: dict, episode: dict) -> Path:
         db.log(f"export_dir no usable ({dest_root}): {exc}", "warn")
         return final
 
-    serie = safe_name(series.get("title") or "Serie")
-    season = int(episode.get("season") or 1)
-    target_dir = dest_root / serie / f"Season {season}"
+    target_dir = export_season_dir(dest_root, series, episode)
     try:
         target_dir.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
@@ -342,7 +454,7 @@ class Downloader:
 
     async def start(self) -> None:
         # Jobs que quedaron a medias en un reinicio vuelven a la cola.
-        db.x("UPDATE jobs SET status='pending', progress=0 WHERE status='running'")
+        db.x("UPDATE jobs SET status='pending', progress=0, phase=NULL WHERE status='running'")
         db.x("UPDATE episodes SET status='queued' WHERE status='downloading'")
         workers = max(1, min(4, int(db.settings().get("workers", "2") or 2)))
         for i in range(workers):
@@ -389,7 +501,8 @@ class Downloader:
                 c.commit()
                 return None
             c.execute(
-                "UPDATE jobs SET status='running', started_at=?, progress=0 WHERE id=?",
+                "UPDATE jobs SET status='running', started_at=?, progress=0,"
+                " speed=NULL, eta=NULL, phase='Preparando' WHERE id=?",
                 (db.now(), row["id"]),
             )
             c.execute("UPDATE episodes SET status='downloading', updated_at=? WHERE id=?",
@@ -433,8 +546,11 @@ class Downloader:
         audio_langs = langs.parse(series.get("audio"))
         cfg = db.platform_config(platform)
 
+        atres_subs = bool(sub_langs) and atres_sub_url(stream, sub_langs[0]) is not None
         cmd = [
             YTDLP, "--no-color", "--newline", "--no-playlist", "--continue",
+            # Un solo vídeo: no dar por buena una descarga a medias.
+            "--abort-on-error",
             "-f", ytdlp_format(quality, audio_langs),
             "--merge-output-format", "mp4",
             "--retries", "15", "--fragment-retries", "30",
@@ -444,7 +560,7 @@ class Downloader:
             cmd += ["--audio-multistreams"]
         cmd += self._ytdlp_session_args(platform, cfg, stream)
         cmd += ["-S", ytdlp_sort()]
-        if sub_langs:
+        if sub_langs and not atres_subs:
             # --embed-subs sin --write-subs: yt-dlp los mete en el MP4 (mov_text) y borra
             # los sueltos. Si no puede, quedan sueltos y _embed_sidecar_subs lo reintenta.
             cmd += ["--sub-langs", ytdlp_sub_langs(sub_langs), "--sub-format", "srt/vtt/best",
@@ -454,37 +570,66 @@ class Downloader:
         if job_id in self.cancelled:
             self._finish_cancel(job_id, ep_id)
             return
+        self._phase(job_id, "Conectando")
         proc = await asyncio.create_subprocess_exec(
             *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT
         )
         self.procs[job_id] = proc
 
         tail: list[str] = []
+        drm = False
         last_push = 0.0
         loop = asyncio.get_running_loop()
+        ctx: dict = {"n": 1, "parts": [], "watch": None}
         assert proc.stdout is not None
-        async for raw in proc.stdout:
-            line = raw.decode("utf-8", "replace").rstrip()
-            tail = (tail + [line])[-30:]
-            self._parse_progress(job_id, line)
-            if loop.time() - last_push > 1.5:
-                last_push = loop.time()
-                self._push(job_id, line)
-
-        code = await proc.wait()
-        self.procs.pop(job_id, None)
+        try:
+            async for raw in proc.stdout:
+                line = raw.decode("utf-8", "replace").rstrip()
+                tail = (tail + [line])[-30:]
+                drm = drm or _line_has_drm(line)
+                self._ytdlp_stage(job_id, line, ctx)
+                self._parse_progress(job_id, line)
+                if loop.time() - last_push > 1.5:
+                    last_push = loop.time()
+                    self._push(job_id, line)
+            code = await proc.wait()
+        finally:
+            self._stop_watch(ctx)
+            self.procs.pop(job_id, None)
 
         if job_id in self.cancelled:
             self._finish_cancel(job_id, ep_id)
             return
 
+        if drm:
+            remove_partials([(outdir, base)])
+            self._fail(job_id, ep_id,
+                       "El vídeo de este capítulo viene cifrado con DRM (FairPlay/SAMPLE-AES); "
+                       "solo se podía bajar el audio y no se guarda.")
+            return
         final = self._find_output(outdir, base)
         if final is None:
+            leftover = self._audio_leftover(outdir, base)
+            if leftover is not None:
+                size = leftover.stat().st_size
+                remove_partials([(outdir, base)])
+                _unlink(leftover)
+                self._fail(job_id, ep_id,
+                           f"La descarga dejó solo audio ({leftover.name}, {human_size(size)}), "
+                           "sin vídeo. No se marca como descargado.")
+                return
             self._fail(job_id, ep_id, self._ytdlp_error(tail, code))
             return
         # Si yt-dlp salió con error pero el fichero está completo, lo damos por bueno.
         if code != 0 and final.stat().st_size < 100_000:
             self._fail(job_id, ep_id, self._ytdlp_error(tail, code))
+            return
+        problem = await self._media_problem(final)
+        if problem:
+            _unlink(final)
+            remove_partials([(outdir, base)])
+            detalle = f"\n{self._ytdlp_error(tail, code)}" if code else ""
+            self._fail(job_id, ep_id, problem + detalle)
             return
 
         final = await self._ensure_h264_aac(job_id, final)
@@ -492,6 +637,9 @@ class Downloader:
             self._finish_cancel(job_id, ep_id)
             return
         extra = ""
+        if atres_subs:
+            self._phase(job_id, "Bajando subtítulos")
+            await asyncio.to_thread(_fetch_atres_subs, stream, sub_langs, outdir, base)
         if sub_langs:
             final, n_subs = await self._embed_sidecar_subs(job_id, final, outdir, base)
             extra = f" (subtítulos incrustados: {n_subs})" if n_subs else " (sin subtítulos en la fuente)"
@@ -520,8 +668,15 @@ class Downloader:
         Devuelve (fichero, nº de pistas de subtítulos dentro). Si ffmpeg no puede,
         los sueltos se quedan junto al vídeo como último recurso.
         """
-        sidecars = sorted(p for p in outdir.glob(f"{base}.*")
-                          if p.suffix.lower() in SUB_EXTS and p.is_file())
+        sidecars = []
+        for p in sorted(outdir.glob(f"{base}.*")):
+            if p.suffix.lower() not in SUB_EXTS or not p.is_file():
+                continue
+            if _is_subtitle_text(p):
+                sidecars.append(p)
+            else:
+                db.log(f"Subtítulo no válido descartado: {p.name}", "warn")
+                _unlink(p)
         info = await self._probe(path)
         dentro = len(re.findall(r"Stream #\S+.*?: Subtitle:", info))
         if not sidecars:
@@ -544,7 +699,8 @@ class Downloader:
             cmd += [f"-metadata:s:s:{i}", f"language={_iso3(lang)}"]
         cmd += ["-movflags", "+faststart", str(tmp)]
         self._push(job_id, f"Incrustando {len(sidecars)} subtítulo(s) en el MP4…")
-        code = await self._spawn(job_id, cmd)
+        code = await self._spawn(job_id, cmd, duration=_parse_duration(info),
+                                 phase="Incrustando subtítulos")
         if code != 0 or not tmp.is_file() or tmp.stat().st_size < path.stat().st_size * 0.9:
             _unlink(tmp)
             db.log(f"No se pudieron incrustar los subtítulos de {path.name}; "
@@ -576,11 +732,14 @@ class Downloader:
         if video_ok and audio_ok and subs_ok and path.suffix.lower() == ".mp4":
             return path
 
-        dur = None
-        m = re.search(r"Duration: (\d+):(\d+):(\d+(?:\.\d+)?)", info)
-        if m:
-            dur = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+        dur = _parse_duration(info)
         dst = path.with_name(path.stem + ".h264aac.mp4")
+        if not video_ok:
+            fase = "Codificando vídeo a H.264"
+        elif not audio_ok:
+            fase = "Convirtiendo audio a AAC"
+        else:
+            fase = "Remuxando a MP4"
 
         def build(con_subs: bool) -> list[str]:
             cmd = [ffmpeg, "-hide_banner", "-y", "-loglevel", "error", "-nostats",
@@ -599,11 +758,11 @@ class Downloader:
 
         self._push(job_id, f"Convirtiendo a H.264/AAC (vídeo {','.join(vcodecs) or '?'}, "
                            f"audio {','.join(acodecs) or '?'})…")
-        code = await self._spawn(job_id, build(bool(scodecs)), duration=dur)
+        code = await self._spawn(job_id, build(bool(scodecs)), duration=dur, phase=fase)
         if code != 0 and scodecs:
             # Subtítulos de imagen (DVB/PGS) no caben en mov_text: mejor sin ellos que nada.
             self._push(job_id, "Los subtítulos no se pueden pasar a MP4; se convierte sin ellos.")
-            code = await self._spawn(job_id, build(False), duration=dur)
+            code = await self._spawn(job_id, build(False), duration=dur, phase=fase)
         if code != 0 or not dst.is_file() or dst.stat().st_size < 100_000:
             _unlink(dst)
             db.log(f"No se pudo convertir {path.name} a H.264/AAC; se deja el original.", "warn")
@@ -643,11 +802,7 @@ class Downloader:
     @staticmethod
     def _ytdlp_session_args(platform: dict, cfg: dict, stream: str) -> list[str]:
         """Cookies y cabeceras de sesión para que los fragmentos HLS no fallen a mitad."""
-        args: list[str] = [
-            "--user-agent",
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
-        ]
+        args: list[str] = ["--user-agent", UA]
         referer = ""
         key = platform.get("key") or ""
         if key == "atresplayer" or "atresplayer" in (stream or ""):
@@ -699,23 +854,38 @@ class Downloader:
 
     @staticmethod
     def _find_output(outdir: Path, base: str) -> Path | None:
-        """Busca el fichero final aunque yt-dlp haya dejado mkv/webm en vez de mp4."""
-        prefer = (".mp4", ".mkv", ".webm", ".m4a")
-        candidatos: list[Path] = []
-        for ext in prefer:
+        """El fichero final `<base>.<ext>` aunque yt-dlp haya dejado mkv/webm en vez de mp4.
+
+        Solo el nombre exacto: las pistas sin unir (`<base>.f3480.mp4`,
+        `<base>.faac-Spanish.mp4`) no son el capítulo.
+        """
+        for ext in (".mp4", ".mkv", ".webm", ".m4v", ".mov", ".ts"):
             p = outdir / f"{base}{ext}"
             if p.is_file() and p.stat().st_size > 0:
-                candidatos.append(p)
-        if not candidatos:
-            for p in sorted(outdir.glob(f"{base}.*")):
-                if p.suffix.lower() in prefer and p.is_file() and p.stat().st_size > 0:
-                    candidatos.append(p)
-        if not candidatos:
+                return p
+        return None
+
+    @staticmethod
+    def _audio_leftover(outdir: Path, base: str) -> Path | None:
+        """Pista de audio suelta (`base.m4a`, `base.faac-Spanish.mp4`) si no hay vídeo final."""
+        audio_ext = {".m4a", ".aac", ".mp3", ".opus"}
+        try:
+            entries = [p for p in outdir.iterdir() if p.is_file()]
+        except OSError:
             return None
-        candidatos.sort(key=lambda p: (prefer.index(p.suffix.lower())
-                                       if p.suffix.lower() in prefer else 99,
-                                       -p.stat().st_size))
-        return candidatos[0]
+        found: list[Path] = []
+        for p in entries:
+            if not p.name.startswith(base + "."):
+                continue
+            suf = p.suffix.lower()
+            mid = p.name[len(base):].lower()
+            if suf in audio_ext or ".faac" in mid:
+                if p.stat().st_size > 0:
+                    found.append(p)
+        if not found:
+            return None
+        found.sort(key=lambda p: -p.stat().st_size)
+        return found[0]
 
     @staticmethod
     def _ytdlp_error(tail: list[str], code: int) -> str:
@@ -1132,7 +1302,8 @@ class Downloader:
             for path in decrypted:
                 cmd += ["-i", str(path)]
             cmd += ["-c", "copy", "-movflags", "+faststart", str(final)]
-            code = await self._spawn(job_id, cmd)
+            dur = _parse_duration(await self._probe(decrypted[0]))
+            code = await self._spawn(job_id, cmd, duration=dur, phase="Mezclando pistas")
             if code != 0 or not final.exists():
                 self._fail(job_id, ep_id, "No se pudieron unir las pistas.")
                 return
@@ -1256,7 +1427,9 @@ class Downloader:
             for path in descargados:
                 cmd += ["-i", str(path)]
             cmd += ["-c", "copy", "-movflags", "+faststart", str(final)]
-            if await self._spawn(job_id, cmd) != 0 or not final.exists():
+            dur = _parse_duration(await self._probe(descargados[0]))
+            if (await self._spawn(job_id, cmd, duration=dur, phase="Mezclando pistas") != 0
+                    or not final.exists()):
                 self._fail(job_id, ep_id, "No se pudieron unir las pistas.")
                 return
 
@@ -1353,6 +1526,7 @@ class Downloader:
 
         contenedor = final.with_suffix(".mkv") if (len(audios) > 1 or subs) else final
         ffmpeg = ffmpeg_bin()
+        dur = _parse_duration(await self._probe(video))
 
         async def mux(salida: Path, con_subs: bool) -> int:
             cmd = [ffmpeg, "-hide_banner", "-y", "-loglevel", "error", "-i", str(video)]
@@ -1380,7 +1554,7 @@ class Downloader:
             if salida.suffix.lower() == ".mp4":
                 cmd += ["-movflags", "+faststart"]
             cmd += [str(salida)]
-            return await self._spawn(job_id, cmd)
+            return await self._spawn(job_id, cmd, duration=dur, phase="Mezclando pistas")
 
         code = await mux(contenedor, bool(subs))
         if code != 0 and subs:
@@ -1454,24 +1628,48 @@ class Downloader:
         return total or None
 
     async def _spawn(self, job_id: int, cmd: list[str], duration: float | None = None,
-                     drop: Path | None = None) -> int:
-        """Ejecuta un proceso leyendo el progreso de ffmpeg."""
+                     phase: str | None = None) -> int:
+        """Ejecuta un proceso; si es ffmpeg y hay duración, publica %, velocidad y ETA."""
+        if phase:
+            self._phase(job_id, phase)
+        if (duration and "-progress" not in cmd
+                and Path(cmd[0]).name.lower().startswith("ffmpeg")):
+            cmd = [cmd[0], "-nostats", "-progress", "pipe:1", *cmd[1:]]
         proc = await asyncio.create_subprocess_exec(
             *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT
         )
         self.procs[job_id] = proc
         tail: list[str] = []
+        out_s = 0.0
+        speed_x = 0.0
+        last_write = 0.0
         assert proc.stdout is not None
         async for raw in proc.stdout:
             line = raw.decode("utf-8", "replace").strip()
             if not line:
                 continue
-            if line.startswith("out_time_us=") and duration:
+            if line.startswith("out_time_us="):
                 try:
-                    pct = min(99.0, float(line.split("=", 1)[1]) / 1e6 / duration * 100)
-                    db.x("UPDATE jobs SET progress=? WHERE id=?", (pct, job_id))
-                except (ValueError, ZeroDivisionError):
+                    out_s = max(out_s, float(line.split("=", 1)[1]) / 1e6)
+                except ValueError:
                     pass
+            elif line.startswith("speed="):
+                try:
+                    speed_x = float(line.split("=", 1)[1].strip().rstrip("x"))
+                except ValueError:
+                    pass
+            elif line.startswith("progress=") and duration:
+                # Un bloque de -progress termina en progress=continue|end: una escritura
+                # por segundo como mucho, igual que el progreso de yt-dlp.
+                ahora = time.monotonic()
+                if ahora - last_write >= 1.0 or line.endswith("end"):
+                    last_write = ahora
+                    pct = min(99.0, out_s / duration * 100)
+                    eta = fmt_eta((duration - out_s) / speed_x) if speed_x > 0 else None
+                    speed = (f"×{speed_x:.0f}" if speed_x >= 10 else f"×{speed_x:.1f}"
+                             if speed_x else None)
+                    db.x("UPDATE jobs SET progress=?, speed=?, eta=? WHERE id=?",
+                         (pct, speed, eta, job_id))
             elif not line.startswith(("frame=", "fps=", "bitrate=", "total_size=",
                                       "out_time=", "out_time_us=", "out_time_ms=",
                                       "speed=", "progress=", "dup_frames=",
@@ -1483,6 +1681,99 @@ class Downloader:
             self._push(job_id, "\n".join(tail[-3:]))
         return code
 
+    def _phase(self, job_id: int, label: str | None) -> None:
+        """Qué está haciendo el trabajo (se ve en la cola); el % vuelve a 0 para esa fase."""
+        db.x("UPDATE jobs SET phase=?, progress=0, speed=NULL, eta=NULL WHERE id=?",
+             (label, job_id))
+
+    async def _watch_growth(self, job_id: int, target: Path, expected: int) -> None:
+        """Progreso de un paso que no lo informa: lo que ocupa `target` frente a `expected`."""
+        start = time.monotonic()
+        while True:
+            await asyncio.sleep(1.0)
+            size = _size(target)
+            if not size or expected <= 0:
+                continue
+            rate = size / max(0.001, time.monotonic() - start)
+            pct = min(99.0, size * 100.0 / expected)
+            eta = fmt_eta((expected - size) / rate) if size < expected else None
+            db.x("UPDATE jobs SET progress=?, speed=?, eta=? WHERE id=?",
+                 (pct, f"{human_size(rate)}/s", eta, job_id))
+
+    @staticmethod
+    def _stop_watch(ctx: dict) -> None:
+        watch = ctx.get("watch")
+        if watch:
+            watch.cancel()
+            ctx["watch"] = None
+
+    def _ytdlp_stage(self, job_id: int, line: str, ctx: dict) -> None:
+        """Fase de yt-dlp a partir de su salida: qué pista baja, si mezcla, incrusta…
+
+        Mezclar e incrustar los hace ffmpeg dentro de yt-dlp sin dar progreso; se
+        estima por lo que va ocupando <fichero>.temp.<ext> frente a las entradas.
+        """
+        m = _YT_FORMATS_RE.match(line)
+        if m:
+            ctx["n"] = m.group(1).count("+") + 1
+            return
+        m = _YT_DONE_RE.match(line)
+        if m:
+            path = Path(m.group(1).strip())
+            if path.suffix.lower() not in _SIDE_EXTS:
+                ctx["parts"].append(path)
+            return
+        m = _YT_DEST_RE.match(line)
+        if m:
+            self._stop_watch(ctx)
+            path = Path(m.group(1).strip())
+            if path.suffix.lower() in _SIDE_EXTS:
+                self._phase(job_id, "Bajando subtítulos")
+                return
+            ctx["parts"].append(path)
+            i = len(ctx["parts"])
+            n = max(ctx["n"], i)
+            if n == 1:
+                self._phase(job_id, "Descargando")
+            else:
+                self._phase(job_id, f"Descargando {'vídeo' if i == 1 else 'audio'} ({i}/{n})")
+            return
+        m = _YT_PP_RE.match(line)
+        if m:
+            self._stop_watch(ctx)
+            name = m.group(1)
+            target = Path((m.group(2) or m.group(3) or "").strip())
+            if not target.name:
+                return
+            if name == "Merger":
+                expected = sum(_size(p) for p in ctx["parts"])
+            else:
+                expected = _size(target)
+            label = _YT_PP_LABELS.get(name) or (
+                "Reparando el contenedor" if name.startswith("Fixup") else "Procesando")
+            self._phase(job_id, label)
+            temp = target.with_name(f"{target.stem}.temp{target.suffix}")
+            ctx["watch"] = asyncio.create_task(self._watch_growth(job_id, temp, expected))
+
+    async def _media_problem(self, path: Path) -> str | None:
+        """Por qué `path` no vale como capítulo (None si tiene vídeo y un tamaño normal)."""
+        size = _size(path)
+        if not size:
+            return "El fichero final no existe o está vacío."
+        info = await self._probe(path) or await self._probe(path)
+        if "Stream #" not in info:
+            return f"ffmpeg no puede leer el fichero final ({human_size(size)})."
+        streams = [ln for ln in info.splitlines() if "Stream #" in ln]
+        video = [ln for ln in streams if ": Video:" in ln and "attached pic" not in ln]
+        if not video:
+            audios = sum(1 for ln in streams if ": Audio:" in ln)
+            solo = f": solo {audios} pista(s) de audio" if audios else ""
+            return (f"El fichero final ({human_size(size)}) no tiene vídeo{solo}. "
+                    "No se marca como descargado.")
+        if size < 1_000_000:
+            return f"El fichero final es demasiado pequeño ({human_size(size)})."
+        return None
+
     async def _drm_decrypt(self, job_id: int, src: Path, dst: Path,
                            keys: list[tuple[str, str]]) -> bool:
         """Descifra CENC y valida el resultado decodificando unos fotogramas.
@@ -1491,12 +1782,13 @@ class Downloader:
         prueba clave a clave con ffmpeg y se comprueba el resultado.
         """
         ffmpeg = ffmpeg_bin()
+        dur = _parse_duration(await self._probe(src))
         for _kid, key in keys:
             if dst.exists():
                 dst.unlink()
             cmd = [ffmpeg, "-hide_banner", "-y", "-loglevel", "error",
                    "-decryption_key", key, "-i", str(src), "-c", "copy", str(dst)]
-            code = await self._spawn(job_id, cmd)
+            code = await self._spawn(job_id, cmd, duration=dur, phase="Descifrando")
             if code == 0 and await self._decodes_cleanly(dst):
                 return True
 
@@ -1508,7 +1800,7 @@ class Downloader:
             for kid, key in keys:
                 cmd += ["--key", f"{kid}:{key}" if kid else key]
             cmd += [str(src), str(dst)]
-            code = await self._spawn(job_id, cmd)
+            code = await self._spawn(job_id, cmd, phase="Descifrando (mp4decrypt)")
             if code == 0 and await self._decodes_cleanly(dst):
                 return True
         return False
@@ -1573,10 +1865,32 @@ class Downloader:
 
     async def _mark_done(self, job_id: int, ep_id: int, series: dict, episode: dict,
                          final: Path, extra: str = "") -> None:
-        """Marca descarga OK y, si hay export_dir, mueve a la carpeta compartida."""
-        # Mover a un share SMB/NFS copia el fichero entero: fuera del bucle de eventos
-        # o el panel deja de responder mientras dura la copia.
-        final = await asyncio.to_thread(relocate_download, final, series, episode)
+        """Marca descarga OK y, si hay export_dir, mueve a la carpeta compartida.
+
+        Antes comprueba que el fichero tenga vídeo: un MP4 solo de audio es un error.
+        """
+        self._phase(job_id, "Comprobando el fichero")
+        problem = await self._media_problem(final)
+        if problem:
+            _unlink(final)
+            self._fail(job_id, ep_id, problem)
+            return
+        outdir, base, _ = episode_paths(series, episode)
+        remove_partials([(outdir, base)])
+
+        dest = export_dir()
+        watch = None
+        if dest:
+            # Mover a un share SMB/NFS copia el fichero entero: fuera del bucle de eventos
+            # o el panel deja de responder mientras dura la copia.
+            self._phase(job_id, "Moviendo a la carpeta de destino")
+            target = export_season_dir(dest, series, episode) / final.name
+            watch = asyncio.create_task(self._watch_growth(job_id, target, _size(final)))
+        try:
+            final = await asyncio.to_thread(relocate_download, final, series, episode)
+        finally:
+            if watch:
+                watch.cancel()
         ref = store_file_ref(final)
         size = await asyncio.to_thread(lambda: final.stat().st_size)
         db.x(
@@ -1585,11 +1899,10 @@ class Downloader:
         )
         db.x(
             "UPDATE jobs SET status='done', progress=100, finished_at=?,"
-            " speed=NULL, eta=NULL, error=NULL WHERE id=?",
+            " speed=NULL, eta=NULL, error=NULL, phase=NULL WHERE id=?",
             (db.now(), job_id),
         )
         where = ""
-        dest = export_dir()
         if dest:
             try:
                 if final.resolve().is_relative_to(dest.expanduser().resolve()):
@@ -1605,7 +1918,8 @@ class Downloader:
         )
 
     def _set(self, job_id: int, status: str, error: str | None = None) -> None:
-        db.x("UPDATE jobs SET status=?, error=?, finished_at=? WHERE id=?",
+        db.x("UPDATE jobs SET status=?, error=?, finished_at=?, phase=NULL,"
+             " speed=NULL, eta=NULL WHERE id=?",
              (status, error, db.now(), job_id))
 
     def _fail(self, job_id: int, ep_id: int, message: str) -> None:
@@ -1638,7 +1952,7 @@ class Downloader:
         if not job or job["status"] not in ("error", "cancelled"):
             return False
         db.x("UPDATE jobs SET status='pending', progress=0, error=NULL, log=NULL,"
-             " started_at=NULL, finished_at=NULL, speed=NULL, eta=NULL,"
+             " started_at=NULL, finished_at=NULL, speed=NULL, eta=NULL, phase=NULL,"
              f" position=({db.NEXT_POSITION}) WHERE id=?", (job_id,))
         db.x("UPDATE episodes SET status='queued', updated_at=? WHERE id=?",
              (db.now(), job["episode_id"]))

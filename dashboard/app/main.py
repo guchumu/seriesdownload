@@ -31,7 +31,7 @@ from . import router
 from . import db, notify, plugins, scheduler, service
 from .downloader import downloader, human_size
 
-APP_VERSION = "2026-12-21.1"
+APP_VERSION = "2026-12-22.1"
 
 # Sirve para saber exactamente qué código corre en el contenedor, sin depender
 # del número de versión (que se olvida de subir).
@@ -54,6 +54,9 @@ FEATURES = [
     "programados",        # «próximo» → se encola solo al emitirse
     "notas_peliculas",    # año + nota IMDb (TMDB opcional) en Novedades
     "reparar_temporadas",  # botón en la ficha + Comprobar recoloca por external_id
+    "exige_video",        # un fichero sin vídeo (solo audio) es error, no «descargado»
+    "atres_sin_drm",      # Atresplayer: HLS sin DRM (legacy/HEVC) si el principal es FairPlay
+    "cola_fases",         # fase en la cola (mezclando, codificando…) con %, ETA y hora de fin
 ]
 
 BASE = Path(__file__).resolve().parent

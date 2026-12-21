@@ -194,6 +194,35 @@ def episode_numbers(items: list[dict]) -> list[int]:
     return [int(n) for n in nums]
 
 
+# Algunos capítulos traen el HLS principal con FairPlay (SAMPLE-AES): yt-dlp solo
+# baja el audio. El «legacy» (H.264+AAC mezclado) y el HEVC suelen venir en claro.
+_HLS_TYPES = ("application/vnd.apple.mpegurl", "application/hls+legacy", "application/hls+hevc")
+
+
+def _source_has_drm(source: dict) -> bool:
+    drm = source.get("drm")
+    return bool(drm)
+
+
+def pick_source(sources: list[dict]) -> str:
+    """HLS en claro con vídeo: mpegurl si no lleva DRM; si no, legacy H.264+AAC y HEVC.
+
+    El HLS principal de algunos capítulos (FoQ T2C1) es FairPlay: yt-dlp solo baja
+    el audio (~65 MB). El legacy y el HEVC suelen venir sin cifrar.
+    """
+    hls = [s for s in sources if s.get("src") and s.get("type") in _HLS_TYPES]
+    for kind in _HLS_TYPES:
+        for source in hls:
+            if source.get("type") == kind and not _source_has_drm(source):
+                return source["src"]
+    if hls:
+        sistemas = sorted({k for s in hls for k in (s.get("drm") or {})})
+        raise PluginError(
+            "Atresplayer: este capítulo solo se ofrece cifrado con DRM "
+            f"({', '.join(sistemas) or 'desconocido'}); no se puede bajar el vídeo.")
+    raise PluginError("Atresplayer: el player no devolvió un manifiesto HLS.")
+
+
 def _search_query_from_path(path: str) -> str:
     parts = [p for p in (path or "").strip("/").split("/") if p]
     if not parts:
@@ -452,9 +481,5 @@ class AtresplayerPlugin(BasePlugin):
                     )
                 if r.status_code != 200:
                     raise PluginError(f"Atresplayer: player HTTP {r.status_code}")
-                data = r.json()
-                for source in data.get("sources") or []:
-                    if source.get("type") == "application/vnd.apple.mpegurl" and source.get("src"):
-                        return source["src"]
-                raise PluginError("Atresplayer: el player no devolvió un manifiesto HLS.")
+                return pick_source(r.json().get("sources") or [])
         raise PluginError(f"Atresplayer: sin conexión al player ({ultimo or 'error de red'}).")

@@ -38,9 +38,30 @@ const sdEsc = (s) => String(s ?? "").replace(/[&<>"']/g,
   const code = (j) => `T${String(j.season).padStart(2, "0")}E${String(j.number).padStart(2, "0")}`;
   const MOVES = [["top", "⤒", "Primero"], ["up", "↑", "Subir"], ["down", "↓", "Bajar"], ["bottom", "⤓", "Último"]];
 
-  function bar(p) {
+  function bar(p, post) {
     const v = Math.max(0, Math.min(100, Number(p) || 0));
-    return `<div class="progress"><span style="width:${v}%"></span></div>`;
+    return `<div class="progress${post ? " is-post" : ""}"><span style="width:${v}%"></span></div>`;
+  }
+
+  // Fase del trabajo en curso: «Descargando vídeo (1/2)», «Mezclando audio y vídeo»…
+  const phaseOf = (j) => j.phase || (Number(j.progress) > 0 ? "Descargando" : "Preparando");
+  // Lo que no es bajar de la red (mezclar, codificar, mover…) se pinta en otro color.
+  const isPost = (j) => !/^(Descargando|Conectando|Preparando|Bajando)/.test(phaseOf(j));
+
+  // ETA «mm:ss» / «h:mm:ss» → hora aproximada de fin de la fase («~01:42»).
+  function finishAt(eta) {
+    const m = /^(?:(\d+):)?(\d{1,2}):(\d{2})$/.exec(String(eta || "").trim());
+    if (!m) return "";
+    const secs = Number(m[1] || 0) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+    if (secs < 1) return "";
+    const d = new Date(Date.now() + secs * 1000);
+    return "~" + d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
+  }
+
+  function progMeta(j) {
+    const fin = finishAt(j.eta);
+    return [j.speed, j.eta && j.eta !== "Unknown" ? "quedan " + j.eta : "", fin ? "fin " + fin : ""]
+      .filter(Boolean).map(sdEsc).join(" · ");
   }
   const cancelBtn = (j) => `<form class="d-inline" method="post" action="/jobs/${j.id}/cancel">` +
     `<button class="btn btn-sm btn-outline-danger py-0" title="Cancelar y borrar lo descargado a medias">✖<span class="d-none d-md-inline"> Cancelar</span></button></form>`;
@@ -54,10 +75,12 @@ const sdEsc = (s) => String(s ?? "").replace(/[&<>"']/g,
 
   function runCard(j) {
     const p = Number(j.progress) || 0;
-    const meta = [j.speed, j.eta ? "ETA " + j.eta : ""].filter(Boolean).map(sdEsc).join(" · ");
+    const meta = progMeta(j);
+    const post = isPost(j);
     return `<div class="sd-qrun">
       <div class="sd-qrun-main">${what(j)}</div>
-      <div class="sd-qrun-prog">${bar(p)}
+      <div class="sd-qrun-prog">
+        <div class="sd-qphase${post ? " is-post" : ""}">${sdEsc(phaseOf(j))}…</div>${bar(p, post)}
         <div class="d-flex justify-content-between small text-secondary mt-1">
           <span><b class="text-light">${p.toFixed(1)}%</b> ${meta ? "· " + meta : ""}</span>
           <span>${sdEsc(j.platform_name)}</span></div></div>
@@ -83,7 +106,8 @@ const sdEsc = (s) => String(s ?? "").replace(/[&<>"']/g,
 
   function dashRow(j) {
     const prog = j.status === "running"
-      ? `${bar(j.progress)}<small>${(Number(j.progress) || 0).toFixed(1)}% ${sdEsc(j.speed || "")} ${j.eta ? "ETA " + sdEsc(j.eta) : ""}</small>`
+      ? `<small class="sd-qphase${isPost(j) ? " is-post" : ""}">${sdEsc(phaseOf(j))}…</small>${bar(j.progress, isPost(j))}` +
+        `<small>${(Number(j.progress) || 0).toFixed(1)}% ${progMeta(j)}</small>`
       : (j.status === "error" ? `<small class="dim">${sdEsc((j.error || "").slice(0, 120))}</small>` : "");
     return `<tr><td>${badge(j.status)}</td>
       <td><a href="/series/${j.series_id}">${sdEsc(j.series_title)}</a><br><small class="dim">${sdEsc(j.platform_name)}</small></td>

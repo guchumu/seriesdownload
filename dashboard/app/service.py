@@ -649,7 +649,7 @@ def queue(per_status: int = -1) -> list[dict]:
     """
     return db.q(
         "SELECT * FROM ("
-        " SELECT j.id, j.episode_id, j.status, j.progress, j.speed, j.eta,"
+        " SELECT j.id, j.episode_id, j.status, j.progress, j.speed, j.eta, j.phase,"
         " substr(coalesce(j.error,''),1,300) AS error, j.created_at, j.started_at, j.finished_at,"
         " e.season, e.number, e.title AS episode_title, s.title AS series_title,"
         " s.id AS series_id, p.name AS platform_name,"

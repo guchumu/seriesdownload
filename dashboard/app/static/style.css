@@ -326,6 +326,9 @@ form.inline { display: inline-block; margin: 0; }
 .season-title::after { content: ""; flex: 1; height: 1px; background: var(--sd-line); }
 .progress { height: 6px; border-radius: 999px; background: #0e141c; overflow: hidden; }
 .progress > span { display: block; height: 100%; background: linear-gradient(90deg, var(--sd-acc), var(--sd-track)); }
+.progress.is-post > span { background: linear-gradient(90deg, var(--sd-warn), var(--sd-track)); }
+.sd-qphase { display: block; font-size: .78rem; font-weight: 600; color: #8fd3ff; margin-bottom: .2rem; }
+.sd-qphase.is-post { color: #ffd98a; }
 
 .thumb {
   width: 40px; height: 56px; object-fit: cover; border-radius: 6px;

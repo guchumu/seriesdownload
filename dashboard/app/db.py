@@ -122,6 +122,8 @@ def init() -> None:
         if "position" not in job_cols:
             c.execute("ALTER TABLE jobs ADD COLUMN position INTEGER")
         c.execute("UPDATE jobs SET position=id WHERE position IS NULL")
+        if "phase" not in job_cols:
+            c.execute("ALTER TABLE jobs ADD COLUMN phase TEXT")
         c.execute("CREATE INDEX IF NOT EXISTS idx_jobs_status_pos ON jobs(status, position)")
         for key, name, plugin, kind in PLATFORMS:
             activo = 1 if key in FOCO_KEYS else 0

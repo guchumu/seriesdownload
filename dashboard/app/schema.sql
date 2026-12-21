@@ -56,7 +56,8 @@ CREATE TABLE IF NOT EXISTS jobs (
   created_at  TEXT NOT NULL,
   started_at  TEXT,
   finished_at TEXT,
-  position    INTEGER                            -- orden en la cola (menor = antes)
+  position    INTEGER,                           -- orden en la cola (menor = antes)
+  phase       TEXT                               -- qué hace ahora: Descargando vídeo, Mezclando…
 );
 
 CREATE TABLE IF NOT EXISTS settings (
