@@ -54,6 +54,18 @@ def _title_key(title: str | None) -> str:
     return " ".join((title or "").lower().split())
 
 
+def _url_key(url: str | None) -> str:
+    return (url or "").split("?", 1)[0].split("#", 1)[0].rstrip("/").lower()
+
+
+def _otro_capitulo(row: dict, ep) -> bool:
+    """La fila guardada es otro capítulo distinto de `ep` (otro id, o sin id y otra URL)."""
+    if row["external_id"] and ep.external_id:
+        return row["external_id"] != ep.external_id
+    return bool(_url_key(row["url"]) and _url_key(ep.url)
+                and _url_key(row["url"]) != _url_key(ep.url))
+
+
 def _year_seasons(pares) -> dict[int, int]:
     """{año: temporada} cuando las temporadas van por año («La Voz 2019» … «La Voz 2026»):
     cada temporada tiene un año mayoritario en sus títulos y ninguno se repite."""
@@ -87,8 +99,8 @@ def reconcile_episodes(series_id: int, infos, completa: bool) -> dict:
 
     - Mismo external_id en varias filas: se queda la mejor (bajada > en cola > en su sitio)
       y hereda la cola de las demás, que se borran aunque estuvieran en cola.
-    - Fila sin external_id conocido pero con el mismo título que un capítulo sin fila: se
-      adopta (la plataforma cambió el id).
+    - Fila sin external_id conocido pero con la misma URL o el mismo título que un capítulo
+      sin fila: se adopta (fila antigua sin id, o la plataforma cambió el id).
     - completa=True (la plataforma lista todo): lo que ya no sale se borra si no tiene nada
       bajado ni en cola; si lo tiene y su título lleva el año de una temporada por años,
       va a esa temporada.
@@ -108,13 +120,17 @@ def reconcile_episodes(series_id: int, infos, completa: bool) -> dict:
     titulo_eid = {_title_key(ep.title): ep.external_id for ep in infos
                   if ep.external_id in destino and _title_key(ep.title)
                   and veces_titulo[_title_key(ep.title)] == 1}
+    veces_url = Counter(_url_key(ep.url) for ep in infos)
+    url_eid = {_url_key(ep.url): ep.external_id for ep in infos
+               if ep.external_id in destino and _url_key(ep.url)
+               and veces_url[_url_key(ep.url)] == 1}
     temporadas = {s for s, _ in destino.values()}
     por_anio = _year_seasons((ep.season, ep.title) for ep in infos) if completa else {}
 
     with db.conn() as c:
         rows = [dict(r) for r in c.execute(
-            "SELECT e.id, e.season, e.number, e.title, e.external_id, e.status, e.got, e.file,"
-            " j.status AS job_status FROM episodes e LEFT JOIN jobs j ON j.episode_id=e.id"
+            "SELECT e.id, e.season, e.number, e.title, e.external_id, e.url, e.status, e.got,"
+            " e.file, j.status AS job_status FROM episodes e LEFT JOIN jobs j ON j.episode_id=e.id"
             " WHERE e.series_id=? ORDER BY e.id", (series_id,))]
         actual = {r["id"]: (r["season"], r["number"]) for r in rows}
 
@@ -125,7 +141,7 @@ def reconcile_episodes(series_id: int, infos, completa: bool) -> dict:
         huerfanos = [r for r in rows if (r["external_id"] or "") not in destino]
         eid_de_hueco = {h: eid for eid, h in destino.items()}
         for r in sorted(huerfanos, key=lambda r: (not _con_estado(r), r["id"])):
-            eid = titulo_eid.get(_title_key(r["title"]))
+            eid = url_eid.get(_url_key(r["url"])) or titulo_eid.get(_title_key(r["title"]))
             m = _EP_NUM_RE.search(r["title"] or "")
             if not eid and m and _year_of(r["title"]) in por_anio:
                 eid = eid_de_hueco.get((por_anio[_year_of(r["title"])], int(m.group(1))))
@@ -222,14 +238,20 @@ def upsert_episodes(series_id: int, infos, track: bool, completa: bool = False) 
         if ep.external_id:
             row = db.one("SELECT id FROM episodes WHERE series_id=? AND external_id=?"
                          " ORDER BY id LIMIT 1", (series_id, ep.external_id))
+        elif _url_key(ep.url):
+            row = next((r for r in db.q(
+                "SELECT id, url FROM episodes WHERE series_id=? AND IFNULL(external_id,'')=''"
+                " ORDER BY id", (series_id,)) if _url_key(r["url"]) == _url_key(ep.url)), None)
         if not row:
             row = db.one(
-                "SELECT id, external_id FROM episodes WHERE series_id=? AND season=? AND number=?",
+                "SELECT e.id, e.external_id, e.url, e.status, e.got, e.file,"
+                " j.status AS job_status FROM episodes e LEFT JOIN jobs j ON j.episode_id=e.id"
+                " WHERE e.series_id=? AND e.season=? AND e.number=?",
                 (series_id, ep.season, ep.number),
             )
-            # Hueco ocupado por otro capítulo que no se pudo mover (p.ej. bajándose ahora):
-            # pisarlo duplicaría ese capítulo; se coloca en la próxima comprobación.
-            if row and completa and row["external_id"] and ep.external_id:
+            # Hueco ocupado por otro capítulo (bajándose ahora, o con algo bajado/en cola):
+            # ponerle este id y esta URL haría que esa fila descargase otro capítulo.
+            if row and _otro_capitulo(row, ep) and (completa or _con_estado(row)):
                 continue
         if row:
             db.x(

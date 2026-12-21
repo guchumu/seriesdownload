@@ -146,6 +146,54 @@ def season_numbers(seasons: list[dict]) -> list[int]:
     return out
 
 
+_SLUG_NUM_RE = re.compile(r"(?:^|-)(?:cap[ií]tulo|programa|episodio|p)-?(\d+)(?=-|$)", re.I)
+_OBJECT_ID_RE = re.compile(r"^[0-9a-f]{24}$", re.I)
+
+
+def _item_number(item: dict) -> int | None:
+    m = EP_RE.search(item.get("title") or "")
+    if m:
+        return int(m.group(1))
+    slug = ((item.get("link") or {}).get("url") or "").rstrip("/").rsplit("/", 1)[-1]
+    m = _SLUG_NUM_RE.search(slug.split("_", 1)[0])
+    return int(m.group(1)) if m else None
+
+
+def episode_numbers(items: list[dict]) -> list[int]:
+    """Número de cada capítulo de una fila, en el orden de la fila.
+
+    El de «Capítulo N» / «P N» del título o del slug manda. Los que no lo traen reciben
+    números libres en orden de publicación (contentId es un ObjectId con fecha), nunca por
+    su posición: la fila viene a veces de más nuevo a más viejo.
+    """
+    nums: list[int | None] = []
+    used: set[int] = set()
+    for item in items:
+        n = _item_number(item)
+        if n in used:
+            n = None
+        if n is not None:
+            used.add(n)
+        nums.append(n)
+
+    ids = [str(it.get("contentId") or "") for it in items]
+    if all(_OBJECT_ID_RE.match(i) for i in ids):
+        cronologico = sorted(range(len(items)), key=lambda i: (int(ids[i], 16), i))
+    else:
+        conocidos = [n for n in nums if n is not None]
+        nuevo_primero = len(conocidos) >= 2 and conocidos[0] > conocidos[-1]
+        cronologico = list(range(len(items)))
+        if nuevo_primero:
+            cronologico.reverse()
+
+    next_free = max(used, default=0) + 1
+    for i in cronologico:
+        if nums[i] is None:
+            nums[i] = next_free
+            next_free += 1
+    return [int(n) for n in nums]
+
+
 def _search_query_from_path(path: str) -> str:
     parts = [p for p in (path or "").strip("/").split("/") if p]
     if not parts:
@@ -313,23 +361,7 @@ class AtresplayerPlugin(BasePlugin):
                     it for it in await self._row_items(client, ep_row["href"], f"capitulos T{snum}")
                     if (it.get("link") or {}).get("url")
                 ]
-                # El orden de la fila varia (a veces mas reciente primero): numerar por titulo
-                # y dar a los que no lo traen numeros libres a partir del mayor.
-                nums: list[int | None] = []
-                used: set[int] = set()
-                for item in items:
-                    m = EP_RE.search(item.get("title") or "")
-                    n = int(m.group(1)) if m else None
-                    if n in used:
-                        n = None
-                    if n is not None:
-                        used.add(n)
-                    nums.append(n)
-                next_free = max(used, default=0) + 1
-                for item, num in zip(items, nums):
-                    if num is None:
-                        num = next_free
-                        next_free += 1
+                for item, num in zip(items, episode_numbers(items)):
                     link = item["link"]["url"]
                     episodes.append(
                         EpisodeInfo(
