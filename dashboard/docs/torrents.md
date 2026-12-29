@@ -20,12 +20,18 @@ carátula, título y año, **separado en Series y Películas**, con el protocolo
 1. Arranca SerieDash como siempre (`docker compose up -d --build` o el modo
    local). La sección aparece en la barra como **Torrents** (`/torrents`).
 2. **HispaShare** necesita un token de la API:
-   1. Inicia sesión en <https://www.hispashare.org>.
-   2. Abre <https://www.hispashare.org/token/> y copia el token (32 caracteres).
+   1. Inicia sesión en <https://www.hispashare.org> (el token solo se ve con
+      la sesión iniciada).
+   2. Abre <https://www.hispashare.org/token/> y copia el token (32 caracteres
+      hexadecimales). Si esa página devuelve un token distinto cada vez que
+      recargas, guarda el último: los anteriores dejan de valer y la API
+      responde `401 token is missing or invalid`.
    3. Pégalo en **Ajustes → Torrents / eD2k → Token de HispaShare** y pulsa
       *Guardar ajustes de Torrents*. También puedes dejarlo en
       `data/hispa_token.txt` (una línea, sin espacios); se lee si el ajuste está
       vacío. El token es un secreto: no se sube a git ni se muestra en la UI.
+   4. Pulsa **Probar HispaShare** para validarlo (debe decir «HispaShare OK ·
+      cuota restante N/250»).
 3. **WolfTorrent** no necesita cuenta ni token.
 4. Pulsa **Escanear ahora** en `/torrents` (Catálogo) o `/torrents/novedades`, o
    espera al primer escaneo automático (arranca ~12 s después de iniciar y luego
@@ -202,6 +208,32 @@ Cada tarjeta, ficha, grupo y fila de la cola lleva una insignia de protocolo:
 - Los títulos de HispaShare suelen separar temporadas en fichas distintas
   («Wilfred (1ª Temporada)», «Wilfred (2ª Temporada)»). El seguimiento usa el
   **título base** («Wilfred»), así que agrupa ambas.
+- **Token**: es por sesión y se regenera al pedir otro en `/token/`; las
+  cookies del navegador (`HSLOGIN`, `PHPSESSID`, `cf_clearance`) solo sirven
+  para que `/token/` te muestre el token, no son la API. La web no ofrece
+  usuario/contraseña a la app: el token es la única credencial.
+
+#### Error 401 «token is missing or invalid»
+
+Si **Probar HispaShare**, **Escanear** o **Buscar** devuelven `401`:
+
+1. Entra en <https://www.hispashare.org/token/> con la sesión activa y copia
+   el token que muestra **ahora** (no reutilices uno guardado de ayer).
+2. Pégalo en *Ajustes → Torrents / eD2k → Token de HispaShare* y guarda.
+3. Pulsa *Probar HispaShare*: debe responder «HispaShare OK · cuota restante
+   N/250».
+4. No guardes tokens distintos en Ajustes y en `data/hispa_token.txt`: si el
+   ajuste está relleno, manda el ajuste.
+5. Comprobación rápida desde fuera:
+   `curl -H "Authorization: Bearer <token>" https://api.hispashare.org/health`
+   (`200` = válido; `401` = caducado/sustituido).
+
+- **Dos instalaciones a la vez** (p. ej. la de este Mac en `127.0.0.1:8090` y
+  otra en `192.168.x.x:8090`): cada una guarda su token en su propia base de
+  datos. Si guardas el token en una, la otra seguirá con el suyo; guarda el
+  actual en **ambas** o usa una sola.
+- Si el escaneo falla por token, se avisa en la cabecera de **Novedades** con
+  *Avisos: … 401 …*; WolfTorrent sigue funcionando.
 
 ### Búsqueda unificada
 
