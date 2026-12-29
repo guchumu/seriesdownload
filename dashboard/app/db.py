@@ -152,6 +152,12 @@ def init() -> None:
                 if col not in alt_cols:
                     c.execute(f"ALTER TABLE alt_follows ADD COLUMN {col} {ddl}")
             c.execute("UPDATE alt_follows SET base_key=title_key WHERE base_key='' OR base_key IS NULL")
+        # Camino alternativo: estado manual de la cola (copiado / bajando).
+        dl_cols = {r["name"] for r in c.execute("PRAGMA table_info(alt_downloads)")}
+        if dl_cols:
+            for col, ddl in (("copied_at", "TEXT"), ("started_at", "TEXT")):
+                if col not in dl_cols:
+                    c.execute(f"ALTER TABLE alt_downloads ADD COLUMN {col} {ddl}")
         for key, name, plugin, kind in PLATFORMS:
             activo = 1 if key in FOCO_KEYS else 0
             c.execute(

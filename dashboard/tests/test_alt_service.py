@@ -557,6 +557,106 @@ class AltServiceTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(dls[0]["link"])
         self.assertEqual(dls[0]["link_type"], "ed2k")
 
+    async def test_queue_manual_copied_and_started(self):
+        from app.alt import models
+
+        link = "ed2k://|file|Mi.Serie.1x01.1080p.mkv|100|AA|/"
+        item = Item(
+            source="hispashare", external_id="hs11", kind="series",
+            title="Mi Serie (Temporada 1)", base_title="Mi Serie", url="h", year=2024,
+            releases=[Release(
+                source="hispashare", release_key="hs11r1", title="Mi Serie (Temporada 1)",
+                release_name="Mi.Serie.1x01.1080p.mkv", kind="episode", season=1, episode=1,
+                quality="1080p", size_bytes=100, added_at=models.now_iso(),
+                links=[Link(type="ed2k", url=link)],
+                meta={"release_info": "WEB-DL 1080p", "format": "mkv",
+                      "codec_video": "x264", "codec_audio": "AAC"},
+            )],
+        )
+        service._upsert_items([item], models.now_iso())
+        got = service.list_items(limit=5)[0]
+        rid = got["releases"][0]["id"]
+        queued = service.queue_release(rid)
+        self.assertEqual(queued, [rid])
+        dl = service.list_downloads()[0]
+        self.assertEqual(dl["status"], "pending")
+        self.assertFalse(dl["manual"])
+
+        # Copiar el enlace deja constancia sin cambiar el estado.
+        self.assertEqual(service.download_mark_copied(ids=[dl["id"]]), 1)
+        dl = service.list_downloads()[0]
+        self.assertEqual(dl["status"], "pending")
+        self.assertTrue(dl["copied_fmt"])
+        self.assertIn("Enlace copiado", dl["hint"])
+
+        # Tras marcar como bajando, la fila sigue en el historial de la cola
+        # pero ya no cuenta como pendiente.
+        started = service.download_mark_started(ids=[dl["id"]])
+        self.assertEqual(started, 1)
+        dl = service.list_downloads()[0]
+        self.assertEqual(dl["status"], "downloading")
+        self.assertTrue(dl["manual"])
+        self.assertEqual(service.stats()["pending_downloads"], 0)
+        self.assertEqual(service.stats()["manual_downloads"], 1)
+        # Al marcar el release «Bajar» otra vez no se duplica ni vuelve a pendiente.
+        self.assertEqual(service.queue_release(rid), [rid])
+        self.assertEqual(service.list_downloads()[0]["status"], "downloading")
+
+        # No se puede volver a marcar (ya no está pendiente).
+        self.assertEqual(service.download_mark_started(ids=[dl["id"]]), 0)
+        # Reabrir la devuelve a pendientes.
+        service.download_reopen(dl["id"])
+        dl = service.list_downloads()[0]
+        self.assertEqual(dl["status"], "pending")
+        self.assertFalse(dl["manual"])
+
+    async def test_follow_update_edits_and_validates(self):
+        from app.alt import models
+
+        fid = service.follow_manual("Mi Serie", auto=False, quality="1080p")
+        self.assertTrue(fid)
+        ok, msg = service.follow_update(fid, base_title="Mi Otra Serie", quality="4K,HDTV", auto=True, active=False)
+        self.assertTrue(ok, msg)
+        f = service.get_follow(fid)
+        self.assertEqual(f["base_title"], "Mi Otra Serie")
+        self.assertEqual(f["title"], "Mi Otra Serie")
+        self.assertEqual(f["base_key"], models.title_key("Mi Otra Serie"))
+        self.assertEqual(f["quality"], "4K,HDTV")
+        self.assertEqual(f["auto"], 1)
+        self.assertEqual(f["active"], 0)
+        # Duplicado: no deja crear dos seguimientos del mismo título.
+        other = service.follow_manual("Otra", auto=False)
+        ok, msg = service.follow_update(other, base_title="Mi Otra Serie")
+        self.assertFalse(ok)
+        self.assertIn("Ya sigues", msg)
+        # Vacío no se acepta.
+        ok, msg = service.follow_update(fid, base_title="   ")
+        self.assertFalse(ok)
+        # Grupo: editar el título base mantiene la clave del grupo y la etiqueta.
+        item = Item(
+            source="wolftorrent", external_id="w-g1", kind="series",
+            title="Frisco King - 1ª Temporada [1080p]", base_title="Frisco King", url="u",
+            releases=[Release(
+                source="wolftorrent", release_key="w-g1-r1", title="Frisco King - 1ª Temporada [1080p]",
+                release_name="Frisco King - 1x01 [HDTV-1080p]", kind="episode", season=1, episode=1,
+                quality="1080p", size_bytes=100, added_at=models.now_iso(),
+                meta={"quality_raw": "HDTV-1080p"},
+            )],
+        )
+        service._upsert_items([item], models.now_iso())
+        got = service.list_items(q="Frisco King", limit=5)[0]
+        gkey = got["groups"][0]["key"]
+        gfid = service.follow_group_from_item(got["id"], gkey, "HDTV-1080p", auto=True)
+        self.assertTrue(gfid)
+        ok, msg = service.follow_update(gfid, base_title="Frisco King 2", group_label="HDTV 1080p bueno")
+        self.assertTrue(ok, msg)
+        f = service.get_follow(gfid)
+        self.assertEqual(f["base_title"], "Frisco King 2")
+        self.assertEqual(f["group_label"], "HDTV 1080p bueno")
+        self.assertEqual(f["group_key"], gkey)
+        self.assertEqual(f["title_key"], f"{models.title_key('Frisco King 2')}::{gkey}")
+        self.assertEqual(f["title"], "Frisco King 2 · HDTV 1080p bueno")
+
     async def test_refresh_item_brings_full_series(self):
         from app.alt import models
 

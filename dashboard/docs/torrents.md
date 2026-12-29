@@ -79,6 +79,18 @@ Ajustes relacionados (todos en **Ajustes → Torrents / eD2k**):
 
 ![Novedades](torrents_novedades.png)
 
+**Siguiendo** — tabla CRUD: crear, ver, editar, Auto, pausar y quitar:
+
+![Seguimientos](torrents_siguiendo.png)
+
+**Editar un seguimiento** — formulario en línea:
+
+![Editar seguimiento](torrents_siguiendo_editar.png)
+
+**Cola** — selección múltiple, copiar en bloque, marcar como bajando e importar `.torrent`:
+
+![Cola de descargas](torrents_cola.png)
+
 ## Qué hay en cada pestaña
 
 - **Catálogo** (`/torrents`, entrada por defecto): listado visual por
@@ -131,6 +143,17 @@ Ajustes relacionados (todos en **Ajustes → Torrents / eD2k**):
     indican cuántas filas marcadas tienen enlace y cuántas son eD2k.
   - **Solo eD2k de seleccionados (N)**: copia únicamente los enlaces eD2k de las
     filas marcadas (ignora magnets/recordatorios sin enlace).
+  - **Marcarlas como bajando**: tras copiar y pegar los enlaces en eMule, marca
+    las filas seleccionadas como «bajando a mano». Dejan de estar pendientes
+    (no vuelven a salir en la cola ni a mostrarse en el contador pendiente de la
+    pestaña) y quedan en el historial como **Descargando** con «bajando desde
+    …». También hay un botón **✓ Bajando** por fila.
+  - **↺ Volver a la cola**: devuelve una fila marcada como bajando a pendiente,
+    por si quieres repetirla o quitarla.
+  - Al copiar un enlace (por fila o en bloque) la fila queda con «copiado
+    hh:mm» y el botón de marcar se pone verde cuando todas las seleccionadas
+    con enlace están copiadas; el estado se guarda en la base (`copied_at`,
+    `started_at`) y no se pierde al recargar.
 
 ## Torrent o eMule: cómo se distingue
 
@@ -349,6 +372,41 @@ Hay dos tipos de seguimiento, que se pueden combinar para la misma serie:
   automático solo revisa los que llevan más de 10 minutos sin mirarse (hasta 20
   seguimientos por pasada).
 
+### CRUD de seguimientos (`/torrents/siguiendo`)
+
+La página es una tabla de **Mis seguimientos** con una fila por seguimiento y
+sus acciones:
+
+| Acción | Qué hace |
+|---|---|
+| **Crear** (arriba) | Alta de un seguimiento por título, con calidad para Auto y Auto opcional. |
+| **Ver** | Abre `/torrents/novedades?siguiendo=<id>&dias=0`: novedades de ese seguimiento. |
+| **✎ Editar** | Despliega el formulario en línea: título base, etiqueta del grupo (en grupos), calidad para Auto (en títulos), Auto y estado. |
+| **▶ Auto: activo / ⏸ Auto: pausado** | Alterna el encolado automático. |
+| **Pausar / Reactivar** | Deja de comprobar el seguimiento (no lo borra ni oculta sus avisos). |
+| **Marcar vistos** | Pone a cero el contador de novedades (solo si hay). |
+| **Quitar** | Borra el seguimiento; no borra ítems, releases ni descargas. |
+
+- **Editar título base** normaliza el nombre (sin acentos ni mayúsculas) y
+  mueve el seguimiento a ese nombre; si ya existe otro seguimiento de título
+  igual, no deja duplicarlo y avisa.
+- En un seguimiento de **grupo**, editar el título base mantiene la clave del
+  grupo (`base::grupo`); la etiqueta visible del grupo se puede cambiar aparte.
+- Los campos vacíos no se guardan: el título base es obligatorio.
+- La tabla muestra para cada seguimiento: título, etiqueta Grupo/Título,
+  protocolo (Torrent/eMule/Ambos), web, nº de fichas y releases, estado,
+  Auto/calidad, último chequeo, última novedad y avisos totales.
+
+Rutas nuevas:
+
+| Método | Ruta | Uso |
+|---|---|---|
+| `POST` | `/torrents/seguir/{id}/editar` | Guarda título base, etiqueta de grupo, calidad, Auto y estado. |
+| `POST` | `/torrents/cola/copiado` | (JS) marca filas como copiadas; devuelve `{ok, ids}`. |
+| `POST` | `/torrents/cola/empezar` | Marca en bloque las filas seleccionadas como bajando. |
+| `POST` | `/torrents/descarga/{id}/empezar` | Marca una fila como bajando. |
+| `POST` | `/torrents/descarga/{id}/reabrir` | Devuelve una fila bajando a la cola. |
+
 ## Cola y clientes
 
 Estados: `pending` (en cola), `sent` (entregado al cliente), `downloading`
@@ -486,7 +544,7 @@ app/alt/
   grouping.py      grupos de versión/calidad (clave estable + etiqueta; incluye códec en WolfTorrent)
   wolftorrent.py   cliente/parser de WolfTorrent (httpx + BeautifulSoup)
   hispashare.py    cliente de la API de HispaShare (httpx)
-  service.py       upsert, seguimientos (título y grupo), búsqueda, cola, clientes y notificaciones
+  service.py       upsert, seguimientos (CRUD), búsqueda, cola, clientes y notificaciones
   bencode.py       bencode + parse_torrent (magnet/info_hash, single/multi-fichero)
   transmission.py  cliente JSON-RPC de Transmission (409, auth, add/status)
   exports.py       nombres seguros y escritura atómica de .ed2k/.torrent

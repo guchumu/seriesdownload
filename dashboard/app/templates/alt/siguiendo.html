@@ -8,7 +8,7 @@
 <div class="alt-head">
   <div>
     <h1>Siguiendo</h1>
-    <div class="alt-sub">Títulos que sigues en WolfTorrent y/o HispaShare. Te aviso de capítulos y versiones nuevas; con Auto se encolan solos.</div>
+    <div class="alt-sub">Títulos y grupos de versión/calidad que sigues en WolfTorrent y/o HispaShare. Te aviso de capítulos nuevos; con Auto se encolan solos.</div>
   </div>
   <form method="post" action="/torrents/escanear">
     <input type="hidden" name="next" value="{{ here }}">
@@ -25,7 +25,7 @@
 </div>
 
 <div class="sd-card mb-3">
-  <div class="sd-card-title">Seguir por título</div>
+  <div class="sd-card-title">Alta de seguimiento por título</div>
   <form method="post" action="/torrents/seguir" class="row g-2 align-items-end">
     <input type="hidden" name="next" value="{{ here }}">
     <div class="col-12 col-md-6">
@@ -50,75 +50,157 @@
       </div>
     </div>
     <div class="col-12 col-md-1">
-      <button class="btn btn-sm btn-primary w-100">Seguir</button>
+      <button class="btn btn-sm btn-primary w-100">Crear</button>
     </div>
   </form>
   <div class="hint mt-1">El nombre se normaliza (sin acentos ni mayúsculas), así que «El Instituto» y «El instituto» casan entre ambas webs.
-    Para seguir <b>solo una versión/calidad concreta</b> de una serie (p. ej. «HDTV-1080p» o «Reescalado IA 1080p»), usa <b>Seguir grupo</b> en su tarjeta o ficha.</div>
+    Para seguir <b>solo una versión/calidad concreta</b> de una serie usa <b>Seguir grupo</b> en su tarjeta o ficha.</div>
 </div>
 
 {% if follows %}
-  {% for f in follows %}
-  <div class="alt-follow {{ '' if f.active else 'opacity-75' }}">
-    <div class="f-main">
-      <div class="f-title">
-        <a href="/torrents/novedades?siguiendo={{ f.id }}&dias=0">{{ f.title }}</a>
-        {% if f.is_group %}<span class="alt-tag new" title="Seguimiento de una versión/calidad concreta">Grupo</span>{% endif %}
-        {% if f.new_count %}<span class="alt-tag new">{{ f.new_count }} nuevo{{ '' if f.new_count == 1 else 's' }}</span>{% endif %}
-        {% if not f.active %}<span class="alt-tag">pausado</span>{% endif %}
-      </div>
-      <div class="f-meta">
-        <span>{{ f.protocol_label }} · {{ f.source_label }}</span>
-        <span>{{ f.items_count }} ficha{{ '' if f.items_count == 1 else 's' }} enlazada{{ '' if f.items_count == 1 else 's' }} · {{ f.releases_count }} release{{ '' if f.releases_count == 1 else 's' }}</span>
-        <span>Auto: <b>{{ 'activo' if f.auto else 'pausado' }}</b></span>
-        {% if f.is_group %}
-          <span>Grupo: <b>{{ f.group_label }}</b></span>
-        {% else %}
-          <span>Calidad auto: <b>{{ f.quality_label }}</b></span>
-        {% endif %}
-        <span>Último chequeo: {{ f.last_check_fmt or '—' }}</span>
-        {% if f.last_hit_fmt %}<span>Última novedad: {{ f.last_hit_fmt }}</span>{% endif %}
-      </div>
-    </div>
-    <div class="f-actions">
-      <a class="btn btn-sm btn-outline-primary" href="/torrents/novedades?siguiendo={{ f.id }}&dias=0">Ver</a>
-      <form method="post" action="/torrents/seguir/{{ f.id }}/auto">
-        <input type="hidden" name="next" value="{{ here }}">
-        <button class="btn btn-sm {{ 'btn-success' if f.auto else 'btn-outline-secondary' }}" title="Activar/pausar el encolado automático de novedades">
-          {{ '▶ Auto: activo' if f.auto else '⏸ Auto: pausado' }}
-        </button>
-      </form>
-      {% if not f.is_group %}
-      <form method="post" action="/torrents/seguir/{{ f.id }}/calidad">
-        <input type="hidden" name="next" value="{{ here }}">
-        <select class="form-select form-select-sm" name="quality" aria-label="Calidad para Auto">
-          <option value="" {{ 'selected' if not f.quality else '' }}>Cualquiera</option>
-          {% for dim, label, opts in quality_groups %}
-            <optgroup label="{{ label }}">
-              {% for q in opts %}<option value="{{ q }}" {{ 'selected' if f.quality == q else '' }}>{{ q }}</option>{% endfor %}
-            </optgroup>
-          {% endfor %}
-        </select>
-        <button class="btn btn-sm btn-outline-secondary" title="Guardar calidad">OK</button>
-      </form>
-      {% endif %}
-      {% if f.new_count %}
-      <form method="post" action="/torrents/seguir/{{ f.id }}/vistos">
-        <input type="hidden" name="next" value="{{ here }}">
-        <button class="btn btn-sm btn-outline-secondary" title="Quitar el contador de novedades de este seguimiento">Marcar vistos</button>
-      </form>
-      {% endif %}
-      <form method="post" action="/torrents/seguir/{{ f.id }}/activo">
-        <input type="hidden" name="next" value="{{ here }}">
-        <button class="btn btn-sm btn-outline-secondary" title="{{ 'Dejar de comprobar este seguimiento' if f.active else 'Volver a comprobarlo' }}">{{ 'Pausar' if f.active else 'Reactivar' }}</button>
-      </form>
-      <form method="post" action="/torrents/seguir/{{ f.id }}/borrar">
-        <input type="hidden" name="next" value="{{ here }}">
-        <button class="btn btn-sm btn-outline-danger" title="Eliminar el seguimiento (no borra los ítems)" onclick="return confirm('¿Dejar de seguir este título?')">Quitar</button>
-      </form>
-    </div>
+<div class="sd-card p-0" style="overflow-x: auto">
+  <div class="d-flex flex-wrap align-items-center gap-2 px-3 py-2" style="border-bottom:1px solid var(--sd-line)">
+    <b>Mis seguimientos</b>
+    <span class="alt-hint">{{ follows|length }} en total · los de <b>grupo</b> solo avisan de una versión/calidad concreta</span>
   </div>
-  {% endfor %}
+  <table class="alt-table alt-crud">
+    <thead>
+      <tr>
+        <th style="min-width: 200px">Seguimiento</th>
+        <th>Qué se sigue</th>
+        <th>Estado</th>
+        <th>Auto / calidad</th>
+        <th>Actividad</th>
+        <th>Acciones</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for f in follows %}
+      <tr class="{{ '' if f.active else 'opacity-75' }}">
+        <td>
+          <div class="t-title"><a href="/torrents/novedades?siguiendo={{ f.id }}&dias=0">{{ f.title }}</a></div>
+          <div class="t-sub mt-1">
+            {% if f.is_group %}<span class="alt-tag new" title="Seguimiento de una versión/calidad concreta">Grupo</span>
+            {% else %}<span class="alt-tag">Título</span>{% endif %}
+            <span class="alt-tag proto-{{ 'torrent' if f.protocol_label == 'Torrent' else ('emule' if f.protocol_label == 'eMule' else 'both') }}">{{ f.protocol_label }}</span>
+            <span class="alt-tag site">{{ f.source_label }}</span>
+          </div>
+          <div class="t-sub">{{ f.items_count }} ficha{{ '' if f.items_count == 1 else 's' }} · {{ f.releases_count }} release{{ '' if f.releases_count == 1 else 's' }}</div>
+        </td>
+        <td>
+          <div class="t-title">Título: <b>{{ f.base_title }}</b></div>
+          {% if f.is_group %}
+            <div class="t-sub">Grupo: <b>{{ f.group_label }}</b></div>
+          {% else %}
+            <div class="t-sub">Calidad auto: <b>{{ f.quality_label }}</b></div>
+          {% endif %}
+        </td>
+        <td>
+          <span class="alt-status {{ 'done' if f.active else 'cancelled' }}">● {{ 'Activo' if f.active else 'Pausado' }}</span>
+          {% if f.new_count %}<div class="mt-1"><span class="alt-tag new">{{ f.new_count }} nuevo{{ '' if f.new_count == 1 else 's' }}</span></div>{% endif %}
+        </td>
+        <td>
+          <span class="alt-status {{ 'done' if f.auto else 'pending' }}">● Auto {{ 'activo' if f.auto else 'pausado' }}</span>
+          {% if not f.is_group %}
+          <form method="post" action="/torrents/seguir/{{ f.id }}/calidad" class="d-flex gap-1 mt-1">
+            <input type="hidden" name="next" value="{{ here }}">
+            <select class="form-select form-select-sm" name="quality" aria-label="Calidad para Auto">
+              <option value="" {{ 'selected' if not f.quality else '' }}>Cualquiera</option>
+              {% for dim, label, opts in quality_groups %}
+                <optgroup label="{{ label }}">
+                  {% for q in opts %}<option value="{{ q }}" {{ 'selected' if f.quality == q else '' }}>{{ q }}</option>{% endfor %}
+                </optgroup>
+              {% endfor %}
+            </select>
+            <button class="btn btn-sm btn-outline-secondary" title="Guardar calidad">OK</button>
+          </form>
+          {% endif %}
+        </td>
+        <td>
+          <div class="t-sub">Último chequeo: {{ f.last_check_fmt or '—' }}</div>
+          {% if f.last_hit_fmt %}<div class="t-sub">Última novedad: {{ f.last_hit_fmt }}</div>{% endif %}
+          {% if f.hits_total %}<div class="t-sub">{{ f.hits_total }} aviso{{ '' if f.hits_total == 1 else 's' }} en total</div>{% endif %}
+        </td>
+        <td>
+          <div class="t-actions">
+            <a class="btn btn-sm btn-outline-primary" href="/torrents/novedades?siguiendo={{ f.id }}&dias=0">Ver</a>
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-edit-toggle="f-edit-{{ f.id }}">✎ Editar</button>
+            <form method="post" action="/torrents/seguir/{{ f.id }}/auto">
+              <input type="hidden" name="next" value="{{ here }}">
+              <button class="btn btn-sm {{ 'btn-success' if f.auto else 'btn-outline-secondary' }}" title="{{ 'Pausar Auto' if f.auto else 'Activar Auto' }}">
+                {{ '▶ Auto: activo' if f.auto else '⏸ Auto: pausado' }}
+              </button>
+            </form>
+            <form method="post" action="/torrents/seguir/{{ f.id }}/activo">
+              <input type="hidden" name="next" value="{{ here }}">
+              <button class="btn btn-sm btn-outline-secondary">{{ 'Pausar' if f.active else 'Reactivar' }}</button>
+            </form>
+            {% if f.new_count %}
+            <form method="post" action="/torrents/seguir/{{ f.id }}/vistos">
+              <input type="hidden" name="next" value="{{ here }}">
+              <button class="btn btn-sm btn-outline-secondary" title="Quitar el contador de novedades">Marcar vistos</button>
+            </form>
+            {% endif %}
+            <form method="post" action="/torrents/seguir/{{ f.id }}/borrar">
+              <input type="hidden" name="next" value="{{ here }}">
+              <button class="btn btn-sm btn-outline-danger" title="Eliminar el seguimiento (no borra los ítems)" onclick="return confirm('¿Dejar de seguir este título?')">Quitar</button>
+            </form>
+          </div>
+        </td>
+      </tr>
+      <tr class="f-edit-row" id="f-edit-{{ f.id }}" hidden>
+        <td colspan="6">
+          <form method="post" action="/torrents/seguir/{{ f.id }}/editar" class="row g-2 align-items-end">
+            <input type="hidden" name="next" value="{{ here }}">
+            <div class="col-12 col-md-3">
+              <label class="form-label">Título base</label>
+              <input class="form-control form-control-sm" type="text" name="base_title" value="{{ f.base_title }}" required>
+            </div>
+            {% if f.is_group %}
+            <div class="col-12 col-md-3">
+              <label class="form-label">Etiqueta del grupo</label>
+              <input class="form-control form-control-sm" type="text" name="group_label" value="{{ f.group_label }}">
+            </div>
+            {% else %}
+            <div class="col-12 col-md-3">
+              <label class="form-label">Calidad para Auto</label>
+              <select class="form-select form-select-sm" name="quality">
+                <option value="" {{ 'selected' if not f.quality else '' }}>Cualquiera</option>
+                {% for dim, label, opts in quality_groups %}
+                  <optgroup label="{{ label }}">
+                    {% for q in opts %}<option value="{{ q }}" {{ 'selected' if f.quality == q else '' }}>{{ q }}</option>{% endfor %}
+                  </optgroup>
+                {% endfor %}
+              </select>
+            </div>
+            {% endif %}
+            <div class="col-6 col-md-2">
+              <label class="form-label">Auto</label>
+              <select class="form-select form-select-sm" name="auto">
+                <option value="1" {{ 'selected' if f.auto else '' }}>Activo</option>
+                <option value="0" {{ 'selected' if not f.auto else '' }}>Pausado</option>
+              </select>
+            </div>
+            <div class="col-6 col-md-2">
+              <label class="form-label">Estado</label>
+              <select class="form-select form-select-sm" name="active">
+                <option value="1" {{ 'selected' if f.active else '' }}>Activo</option>
+                <option value="0" {{ 'selected' if not f.active else '' }}>Pausado</option>
+              </select>
+            </div>
+            <div class="col-12 col-md-2 d-flex gap-1">
+              <button class="btn btn-sm btn-primary">Guardar</button>
+              <button type="button" class="btn btn-sm btn-outline-secondary" data-edit-toggle="f-edit-{{ f.id }}">Cerrar</button>
+            </div>
+          </form>
+          <div class="alt-hint mt-1">Cambiar el título base mueve el seguimiento a ese nombre (se normaliza sin acentos ni mayúsculas). En un grupo, la clave de versión/calidad no cambia; solo su etiqueta visible.</div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+<div class="alt-hint mt-1">Los seguimientos de <b>título</b> agrupan todas las versiones de ese nombre; los de <b>grupo</b> solo avisan de una versión/calidad concreta y su calidad Auto la fija el grupo.</div>
 {% else %}
   <div class="alt-empty">
     <b>Todavía no sigues nada.</b><br>

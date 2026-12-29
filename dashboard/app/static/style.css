@@ -815,3 +815,23 @@ tr.sd-row-paused td:not(:nth-last-child(2)) { opacity: .6; }
 }
 .alt-table tbody tr.is-selected td { background: rgba(61,180,255,.08); }
 .alt-group > summary .g-bulk .g-copy { margin-right: .2rem; }
+
+/* Cola: estado copiado / bajando y barra de acción tras copiar */
+.alt-bulkbar .q-copied-note { color: #8ee7a6; }
+.alt-bulkbar.is-copied { border-color: rgba(63,185,80,.5); background: rgba(63,185,80,.08); }
+.alt-table tr.manual td { background: rgba(63,185,80,.05); }
+.alt-table .t-copied { color: #8ee7a6; font-size: .7rem; }
+
+/* Siguiendo: tabla CRUD y formulario de edición */
+.alt-crud td { vertical-align: top; }
+.alt-crud .t-actions .btn { padding: .12rem .4rem; font-size: .72rem; }
+.alt-crud .f-edit-row td {
+  background: rgba(61,180,255,.05); border-bottom: 1px solid var(--sd-line);
+}
+.alt-crud .f-edit-row .form-label {
+  margin-bottom: .15rem; font-size: .72rem; text-transform: uppercase;
+  letter-spacing: .03em;
+}
+.alt-crud .f-edit-row .form-control, .alt-crud .f-edit-row .form-select { min-width: 0; }
+.alt-crud .alt-status { font-size: .68rem; }
+.alt-tag.proto-both { color: #d9c8ff; border-color: rgba(163,113,247,.45); background: rgba(163,113,247,.13); }

@@ -9,7 +9,9 @@
 <div class="alt-head">
   <div>
     <h1>Cola de descargas</h1>
-    <div class="alt-sub">Lo que has elegido bajar. Cliente actual: <b>{{ client_label }}</b>.</div>
+    <div class="alt-sub">Lo que has elegido bajar. Cliente actual: <b>{{ client_label }}</b>.
+      {% if alt_stats.manual_downloads %} · <b>{{ alt_stats.manual_downloads }}</b> marcada{{ '' if alt_stats.manual_downloads == 1 else 's' }} como bajando a mano.{% endif %}
+    </div>
   </div>
   <div class="d-flex flex-wrap gap-1">
     {% if client_name == 'transmission' %}
@@ -55,10 +57,17 @@
 
 {% if downloads %}
 <div class="alt-bulkbar" id="qBulkBar">
-  <b>Selecciona filas</b> para copiar varios enlaces a la vez:
+  <b>Selecciona filas</b> para copiar o marcar varios a la vez:
   <button type="button" class="btn btn-sm btn-primary" id="qCopySel" disabled title="Copiar los enlaces (eD2k o magnet) de las filas marcadas">Copiar seleccionados (<span id="qSelCount">0</span>)</button>
-  <button type="button" class="btn btn-sm btn-outline-secondary" id="qCopyEd2kSel" disabled title="Copiar solo los eD2k de las filas marcadas, uno por línea, para pegar en eMule">Solo eD2k de seleccionados (<span id="qSelEd2k">0</span>)</button>
-  <span class="alt-hint" id="qSelHint">Un enlace por línea: pégalo en eMule (Transferencias → Director de descargas → Pegar enlaces eD2k) o en aMule.</span>
+  <button type="button" class="btn btn-sm btn-outline-secondary" id="qCopyEd2kSel" disabled title="Copiar solo los eD2k de las filas marcadas, uno por línea, para pegar en eMule">Solo eD2k de seleccionados (<span id="qSelEd2k">0</span>)</button>
+  <span class="spacer" style="flex:1"></span>
+  <form method="post" action="/torrents/cola/empezar" id="qStartForm" class="d-inline-flex flex-wrap gap-1 align-items-center">
+    <input type="hidden" name="next" value="{{ here }}">
+    <span id="qStartIds"></span>
+    <button type="submit" class="btn btn-sm btn-success" id="qMarkStarted" disabled title="Marcar las filas como «bajando»: salen de pendientes y no volverán a aparecer en la cola">✓ Marcarlas como bajando</button>
+  </form>
+  <span class="alt-hint" id="qSelHint">Copia los eD2k y pégalos en eMule; después pulsa <b>Marcarlas como bajando</b> para que no vuelvan a la cola. Un enlace por línea.</span>
+</div>
 </div>
 <div class="sd-card p-0" style="overflow-x: auto">
   <table class="alt-table">
@@ -75,12 +84,12 @@
     </thead>
     <tbody>
       {% for d in downloads %}
-      <tr class="q-row" data-qid="{{ d.id }}" data-link-type="{{ d.link_type or '' }}" data-link="{{ d.link or '' }}" data-has-link="{{ '1' if d.link else '0' }}">
-        <td><input type="checkbox" class="q-check" value="{{ d.id }}" data-link-type="{{ d.link_type or '' }}" data-link="{{ d.link or '' }}" data-has-link="{{ '1' if d.link else '0' }}" aria-label="Seleccionar {{ d.title }}"></td>
+      <tr class="q-row {{ 'manual' if d.manual else '' }}" data-qid="{{ d.id }}" data-link-type="{{ d.link_type or '' }}" data-link="{{ d.link or '' }}" data-has-link="{{ '1' if d.link else '0' }}">
+        <td><input type="checkbox" class="q-check" value="{{ d.id }}" data-link-type="{{ d.link_type or '' }}" data-link="{{ d.link or '' }}" data-has-link="{{ '1' if d.link else '0' }}" data-copied="{{ '1' if d.copied_fmt else '0' }}" aria-label="Seleccionar {{ d.title }}"></td>
         <td style="min-width: 220px">
           <div class="t-title">{{ d.title }}</div>
           <div class="t-sub" title="{{ d.release_name }}">{{ d.release_name }}</div>
-          <div class="t-sub">{{ d.created_fmt }}{% if d.sent_fmt %} · enviado {{ d.sent_fmt }}{% endif %}</div>
+          <div class="t-sub">{{ d.created_fmt }}{% if d.sent_fmt %} · enviado {{ d.sent_fmt }}{% endif %}{% if d.copied_fmt %} · <span class="t-copied">copiado {{ d.copied_fmt }}</span>{% endif %}{% if d.started_fmt %} · bajando desde {{ d.started_fmt }}{% endif %}</div>
         </td>
         <td>{{ proto_badge(d.source) }} <span class="alt-tag site">{{ d.source_name }}</span></td>
         <td>
@@ -109,13 +118,25 @@
             {% if d.page_url %}
               <a class="btn btn-sm btn-outline-secondary" href="{{ d.page_url }}" target="_blank" rel="noopener" title="Abrir ficha en {{ d.source_name }}">Abrir ↗</a>
             {% endif %}
+            {% if d.status in ('pending', 'error') %}
+              <form method="post" action="/torrents/descarga/{{ d.id }}/empezar">
+                <input type="hidden" name="next" value="{{ here }}">
+                <button class="btn btn-sm btn-success" title="Marcar como bajando a mano: sale de pendientes y no vuelve a la cola">✓ Bajando</button>
+              </form>
+            {% endif %}
             {% if d.status in ('pending', 'error') and client_name %}
               <form method="post" action="/torrents/descarga/{{ d.id }}/reintentar">
                 <input type="hidden" name="next" value="{{ here }}">
                 <button class="btn btn-sm btn-outline-primary" title="Volver a intentar el envío al cliente">Reintentar</button>
               </form>
             {% endif %}
-            {% if d.status in ('pending', 'sent', 'downloading', 'error') %}
+            {% if d.status == 'downloading' and d.started_at %}
+              <form method="post" action="/torrents/descarga/{{ d.id }}/reabrir">
+                <input type="hidden" name="next" value="{{ here }}">
+                <button class="btn btn-sm btn-outline-secondary" title="Volver a ponerla pendiente en la cola">↺ Volver a la cola</button>
+              </form>
+            {% endif %}
+            {% if d.status in ('pending', 'sent', 'error') %}
               <form method="post" action="/torrents/descarga/{{ d.id }}/cancelar">
                 <input type="hidden" name="next" value="{{ here }}">
                 <button class="btn btn-sm btn-outline-secondary" title="Marcar como cancelada (no borra nada de Transmission)">Cancelar</button>

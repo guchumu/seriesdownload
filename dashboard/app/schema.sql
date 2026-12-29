@@ -238,6 +238,8 @@ CREATE TABLE IF NOT EXISTS alt_downloads (
   created_at   TEXT NOT NULL,
   updated_at   TEXT NOT NULL,
   sent_at      TEXT,
+  copied_at    TEXT,                             -- el usuario copió el enlace para pegarlo a mano
+  started_at   TEXT,                             -- marcado como «bajando» a mano (eMule/otro)
   UNIQUE(release_id)
 );
 CREATE INDEX IF NOT EXISTS idx_alt_downloads_status ON alt_downloads(status);

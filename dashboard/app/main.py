@@ -34,7 +34,7 @@ from . import router
 from . import db, notify, plugins, scheduler, service
 from .downloader import downloader, human_size
 
-APP_VERSION = "2026-12-29.1"
+APP_VERSION = "2026-12-29.2"
 
 # Sirve para saber exactamente qué código corre en el contenedor, sin depender
 # del número de versión (que se olvida de subir).
@@ -1820,6 +1820,28 @@ async def torrents_follow_group(request: Request):
     )
 
 
+@app.post("/torrents/seguir/{fid}/editar")
+async def torrents_follow_edit(fid: int, request: Request):
+    """Edita un seguimiento: título base, etiqueta de grupo, calidad, auto y activo."""
+    form = await request.form()
+    nxt = _alt_next(form, "/torrents/siguiendo")
+    fields = {}
+    if "base_title" in form:
+        fields["base_title"] = form.get("base_title") or ""
+    if "group_label" in form:
+        fields["group_label"] = form.get("group_label") or ""
+    if "quality" in form:
+        fields["quality"] = form.get("quality") or ""
+    if "auto" in form:
+        fields["auto"] = str(form.get("auto") or "") in ("1", "on", "true")
+    if "active" in form:
+        fields["active"] = str(form.get("active") or "") in ("1", "on", "true")
+    ok, msg = alt_service.follow_update(fid, **fields)
+    if not ok:
+        return back(nxt, err=msg)
+    return back(nxt, msg=msg)
+
+
 @app.post("/torrents/seguir/{fid}/auto")
 async def torrents_follow_auto(fid: int, request: Request):
     form = await request.form()
@@ -1902,6 +1924,24 @@ async def torrents_dl_cancel(did: int, request: Request):
     return back(nxt, msg="Descarga cancelada.")
 
 
+@app.post("/torrents/descarga/{did}/empezar")
+async def torrents_dl_start(did: int, request: Request):
+    form = await request.form()
+    nxt = _alt_next(form, "/torrents/cola")
+    n = alt_service.download_mark_started(dl_id=did)
+    if not n:
+        return back(nxt, err="No se pudo marcar como bajando (ya no está pendiente).")
+    return back(nxt, msg="Marcada como bajando a mano: ya no vuelve a la cola.")
+
+
+@app.post("/torrents/descarga/{did}/reabrir")
+async def torrents_dl_reopen(did: int, request: Request):
+    form = await request.form()
+    nxt = _alt_next(form, "/torrents/cola")
+    alt_service.download_reopen(did)
+    return back(nxt, msg="Vuelta a la cola como pendiente.")
+
+
 @app.post("/torrents/descarga/{did}/reintentar")
 async def torrents_dl_retry(did: int, request: Request):
     form = await request.form()
@@ -1929,6 +1969,26 @@ async def torrents_dl_export(did: int, request: Request):
     if not ok:
         return back(nxt, err=detail)
     return back(nxt, msg=f"Exportado a {detail}")
+
+
+@app.post("/torrents/cola/copiado")
+async def torrents_queue_copied(request: Request):
+    """Marca enlaces como copiados (lo llama el JS al copiar)."""
+    form = await request.form()
+    ids = _alt_ids(form, "id", "ids")
+    n = alt_service.download_mark_copied(ids=ids)
+    return JSONResponse({"ok": True, "ids": ids, "n": n})
+
+
+@app.post("/torrents/cola/empezar")
+async def torrents_queue_start(request: Request):
+    form = await request.form()
+    nxt = _alt_next(form, "/torrents/cola")
+    ids = _alt_ids(form, "ids", "id")
+    n = alt_service.download_mark_started(ids=ids)
+    if not n:
+        return back(nxt, err="No se marcó ninguna fila como bajando.")
+    return back(nxt, msg=f"{n} marcada{'s' if n != 1 else ''} como bajando: ya no vuelven a la cola.")
 
 
 @app.post("/torrents/importar-torrent")

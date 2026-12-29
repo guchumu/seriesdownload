@@ -579,49 +579,11 @@ document.addEventListener("submit", async (ev) => {
   });
 })();
 
-/* Torrents: cola — seleccionar varias filas y copiar sus enlaces a la vez. */
+/* Torrents: cola — selección múltiple, copiar en bloque y marcar como bajando. */
 (() => {
-  const bar = document.getElementById("qBulkBar");
-  if (!bar) return;
-  const all = document.getElementById("qSelAll");
   const checks = () => Array.from(document.querySelectorAll(".q-check"));
-  const btnAll = document.getElementById("qCopySel");
-  const btnEd2k = document.getElementById("qCopyEd2kSel");
-  const cAll = document.getElementById("qSelCount");
-  const cEd2k = document.getElementById("qSelEd2k");
-
-  const selected = () => checks().filter((c) => c.checked);
-
-  function refresh() {
-    const sel = selected();
-    const withLink = sel.filter((c) => c.getAttribute("data-has-link") === "1");
-    const ed2k = withLink.filter((c) => c.getAttribute("data-link-type") === "ed2k");
-    cAll.textContent = String(withLink.length);
-    cEd2k.textContent = String(ed2k.length);
-    btnAll.disabled = withLink.length === 0;
-    btnEd2k.disabled = ed2k.length === 0;
-    if (all) {
-      all.checked = sel.length > 0 && sel.length === checks().length;
-      all.indeterminate = sel.length > 0 && sel.length < checks().length;
-    }
-  }
-
-  function paintRows() {
-    checks().forEach((c) => {
-      const tr = c.closest("tr");
-      if (tr) tr.classList.toggle("is-selected", c.checked);
-    });
-  }
-
-  document.addEventListener("change", (e) => {
-    if (e.target === all) {
-      checks().forEach((c) => { c.checked = all.checked; });
-    }
-    if (e.target === all || e.target.classList.contains("q-check")) {
-      paintRows();
-      refresh();
-    }
-  });
+  const sel = () => checks().filter((c) => c.checked);
+  const selWithLink = () => sel().filter((c) => c.getAttribute("data-has-link") === "1");
 
   async function copyText(text) {
     if (navigator.clipboard && window.isSecureContext) {
@@ -638,9 +600,25 @@ document.addEventListener("submit", async (ev) => {
     ta.remove();
   }
 
+  function markCopied(ids) {
+    if (!ids.length) return;
+    fetch("/torrents/cola/copiado", {
+      method: "POST",
+      body: new URLSearchParams({ ids: ids.join(",") }),
+      headers: { "X-Requested-With": "fetch" },
+    }).then((r) => r.json().catch(() => null)).then((j) => {
+      if (j && j.ids) {
+        j.ids.forEach((id) => {
+          const cb = document.querySelector('.q-check[value="' + id + '"]');
+          if (cb) cb.setAttribute("data-copied", "1");
+        });
+      }
+      refresh();
+    }).catch(() => {});
+  }
+
   async function copyFrom(filterFn, btn, label) {
-    const links = selected()
-      .filter(filterFn)
+    const links = sel().filter(filterFn)
       .map((c) => c.getAttribute("data-link") || "")
       .filter(Boolean);
     if (!links.length) return;
@@ -650,11 +628,74 @@ document.addEventListener("submit", async (ev) => {
       btn.textContent = label || ("Copiados " + links.length);
       btn.classList.add("btn-success");
       setTimeout(() => { btn.textContent = old; btn.classList.remove("btn-success"); }, 1500);
+      markCopied(selWithLink().map((c) => c.value));
     } catch (err) {
       btn.textContent = "No se pudo copiar";
       setTimeout(() => { btn.textContent = old; }, 1600);
     }
   }
+
+  // Copiar una fila suelta también deja constancia de «copiado».
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest(".t-actions [data-copy]");
+    if (!btn) return;
+    const tr = btn.closest("tr[data-qid]");
+    if (tr) markCopied([tr.getAttribute("data-qid")]);
+  });
+
+  const bar = document.getElementById("qBulkBar");
+  if (!bar) return;
+  const all = document.getElementById("qSelAll");
+  const btnAll = document.getElementById("qCopySel");
+  const btnEd2k = document.getElementById("qCopyEd2kSel");
+  const mark = document.getElementById("qMarkStarted");
+  const startForm = document.getElementById("qStartForm");
+  const startIds = document.getElementById("qStartIds");
+  const cAll = document.getElementById("qSelCount");
+  const cEd2k = document.getElementById("qSelEd2k");
+
+  function refresh() {
+    const s = sel();
+    const wl = selWithLink();
+    const ed = wl.filter((c) => c.getAttribute("data-link-type") === "ed2k");
+    if (cAll) cAll.textContent = String(wl.length);
+    if (cEd2k) cEd2k.textContent = String(ed.length);
+    if (btnAll) btnAll.disabled = wl.length === 0;
+    if (btnEd2k) btnEd2k.disabled = ed.length === 0;
+    if (mark) mark.disabled = s.length === 0;
+    if (startIds) {
+      startIds.innerHTML = "";
+      s.forEach((c) => {
+        const inp = document.createElement("input");
+        inp.type = "hidden";
+        inp.name = "ids";
+        inp.value = c.value;
+        startIds.appendChild(inp);
+      });
+    }
+    if (all) {
+      all.checked = s.length > 0 && s.length === checks().length;
+      all.indeterminate = s.length > 0 && s.length < checks().length;
+    }
+    document.querySelectorAll(".q-check").forEach((c) => {
+      const tr = c.closest("tr");
+      if (tr) tr.classList.toggle("is-selected", c.checked);
+    });
+    const ready = wl.length > 0 && wl.every((c) => c.getAttribute("data-copied") === "1");
+    bar.classList.toggle("is-copied", ready);
+    if (mark) {
+      mark.classList.toggle("btn-success", ready);
+      mark.classList.toggle("btn-outline-success", !ready);
+      mark.title = ready
+        ? "Marcar como bajando: salen de pendientes y no volverán a la cola"
+        : "Copia primero los enlaces y pégalos en eMule; luego márcalas como bajando";
+    }
+  }
+
+  document.addEventListener("change", (e) => {
+    if (e.target === all) checks().forEach((c) => { c.checked = all.checked; });
+    if (e.target === all || (e.target.classList && e.target.classList.contains("q-check"))) refresh();
+  });
 
   if (btnAll) {
     btnAll.addEventListener("click", () =>
@@ -666,6 +707,24 @@ document.addEventListener("submit", async (ev) => {
       copyFrom((c) => c.getAttribute("data-link-type") === "ed2k" && !!c.getAttribute("data-link"),
                btnEd2k, null));
   }
-  paintRows();
+  if (startForm) {
+    startForm.addEventListener("submit", (e) => {
+      if (!sel().length) e.preventDefault();
+    });
+  }
   refresh();
+})();
+
+/* Torrents: CRUD de seguimientos — desplegar/ocultar el formulario de edición. */
+(() => {
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-edit-toggle]");
+    if (!btn) return;
+    const id = btn.getAttribute("data-edit-toggle");
+    const row = document.getElementById(id);
+    if (!row) return;
+    const open = row.hasAttribute("hidden");
+    if (open) row.removeAttribute("hidden"); else row.setAttribute("hidden", "");
+    btn.textContent = open ? "✎ Cerrar" : "✎ Editar";
+  });
 })();

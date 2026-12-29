@@ -809,6 +809,9 @@ def stats() -> dict:
         "pending_downloads": count(
             "SELECT COUNT(*) n FROM alt_downloads WHERE status IN ('pending')"
         ),
+        "manual_downloads": count(
+            "SELECT COUNT(*) n FROM alt_downloads WHERE status='downloading' AND started_at IS NOT NULL"
+        ),
     }
 
 
@@ -1307,6 +1310,80 @@ def list_follows() -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
+# Seguimientos: CRUD editable (título, base, calidad, auto, activo, notas)
+# ---------------------------------------------------------------------------
+
+def get_follow(follow_id: int) -> dict | None:
+    row = db.one("SELECT * FROM alt_follows WHERE id=?", (follow_id,))
+    if not row:
+        return None
+    row["is_group"] = (row.get("scope") or "title") == "group"
+    return row
+
+
+def follow_update(follow_id: int, **fields) -> tuple[bool, str]:
+    """Edita un seguimiento. Devuelve (ok, mensaje).
+
+    Campos admitidos: base_title (título base), group_label (solo grupo),
+    quality, auto (bool), active (bool).
+    """
+    row = get_follow(follow_id)
+    if not row:
+        return False, "Seguimiento no encontrado."
+    scope = row.get("scope") or "title"
+    sets: list[str] = []
+    args: list[Any] = []
+    if "base_title" in fields and fields["base_title"] is not None:
+        base = models.clean_title(str(fields["base_title"]))
+        if not base:
+            return False, "El título no puede estar vacío."
+        bkey = models.title_key(base)
+        if not bkey:
+            return False, "El título no es válido."
+        if scope == "group":
+            gkey = row.get("group_key") or ""
+            composite = f"{bkey}::{gkey}"
+            dup = db.one(
+                "SELECT id FROM alt_follows WHERE title_key=? AND source='' AND id<>?",
+                (composite, follow_id),
+            )
+            if dup:
+                return False, "Ya sigues ese grupo de ese título."
+            sets += ["base_title=?", "title_key=?", "base_key=?", "loose_key=?"]
+            args += [base, composite, bkey, models.loose_key(base)]
+        else:
+            dup = db.one(
+                "SELECT id FROM alt_follows WHERE title_key=? AND source='' AND id<>?",
+                (bkey, follow_id),
+            )
+            if dup:
+                return False, "Ya sigues ese título."
+            sets += ["base_title=?", "title=?", "title_key=?", "base_key=?", "loose_key=?"]
+            args += [base, base, bkey, bkey, models.loose_key(base)]
+    if "group_label" in fields and fields["group_label"] is not None and scope == "group":
+        glabel = models.clean_title(str(fields["group_label"])) or (row.get("group_key") or "")
+        sets.append("group_label=?")
+        args.append(glabel)
+        base = fields.get("base_title") or row.get("base_title") or row.get("title") or ""
+        sets.append("title=?")
+        args.append(f"{models.clean_title(base)} · {glabel}")
+    if "quality" in fields and fields["quality"] is not None:
+        q = alt_tags.normalize_quality_string(str(fields["quality"]))
+        sets.append("quality=?")
+        args.append(q)
+    if "auto" in fields and fields["auto"] is not None:
+        sets.append("auto=?")
+        args.append(1 if fields["auto"] else 0)
+    if "active" in fields and fields["active"] is not None:
+        sets.append("active=?")
+        args.append(1 if fields["active"] else 0)
+    if not sets:
+        return False, "No hay cambios que guardar."
+    db.x(f"UPDATE alt_follows SET {', '.join(sets)} WHERE id=?", (*args, follow_id))
+    return True, "Seguimiento actualizado."
+
+
+# ---------------------------------------------------------------------------
 # Catálogo visual: títulos agrupados (una tarjeta por serie/película)
 # ---------------------------------------------------------------------------
 
@@ -1560,6 +1637,15 @@ def title_detail(clave: str) -> dict | None:
 def _download_hint(d: dict) -> str:
     source = d.get("source") or ""
     client = (d.get("client") or "").strip().lower()
+    status = d.get("status") or ""
+    if status == "downloading":
+        return "Marcada como bajando a mano (p. ej. pegada en eMule). No volverá a la cola."
+    if status == "done":
+        return "Terminada."
+    if status == "cancelled":
+        return "Cancelada."
+    if client == "" and d.get("copied_at") and d.get("link_type") == "ed2k":
+        return "Enlace copiado: pégalo en eMule y pulse «Bajando» cuando lo tengas."
     if d.get("link_type") == "ed2k":
         if client == "transmission":
             return "Transmission no entiende eD2k: usa eMule/aMule o exporta el .ed2k."
@@ -1646,6 +1732,9 @@ def list_downloads(limit: int = 300) -> list[dict]:
         r["protocol"], r["protocol_key"] = _protocol(r.get("source", ""))
         r["created_fmt"] = _fmt_datetime(r.get("created_at"))
         r["sent_fmt"] = _fmt_datetime(r.get("sent_at"))
+        r["copied_fmt"] = _fmt_datetime(r.get("copied_at"))
+        r["started_fmt"] = _fmt_datetime(r.get("started_at"))
+        r["manual"] = bool(r.get("started_at"))
         r["hint"] = _download_hint(r)
         r["status_label"] = {
             "pending": "Pendiente", "sent": "Enviado", "downloading": "Descargando",
@@ -1671,6 +1760,71 @@ def download_retry(dl_id: int) -> None:
         "UPDATE alt_downloads SET status='pending', error=NULL, updated_at=? WHERE id=?",
         (_now(), dl_id),
     )
+
+
+def download_mark_copied(dl_id: int | None = None, ids: list[int] | None = None) -> int:
+    """Marca enlaces como copiados (sin tocar el estado). Devuelve filas tocadas."""
+    now = _now()
+    if ids:
+        ids = [int(x) for x in ids if str(x).strip().isdigit()]
+        if not ids:
+            return 0
+        ph = ",".join("?" * len(ids))
+        return db.x(
+            f"UPDATE alt_downloads SET copied_at=COALESCE(copied_at,?), updated_at=? "
+            f"WHERE id IN ({ph}) AND link_type='ed2k' AND link IS NOT NULL AND link<>''",
+            (now, now, *ids),
+        )
+    if dl_id:
+        return db.x(
+            "UPDATE alt_downloads SET copied_at=COALESCE(copied_at,?), updated_at=? WHERE id=?",
+            (now, now, dl_id),
+        )
+    return 0
+
+
+def download_mark_started(ids: list[int] | None = None, dl_id: int | None = None) -> int:
+    """Marca como «bajando» a mano: sale de pendientes y no vuelve a la cola."""
+    now = _now()
+    raw = list(ids or []) + ([dl_id] if dl_id else [])
+    clean = [int(x) for x in raw if str(x).strip().isdigit()]
+    if not clean:
+        return 0
+    ph = ",".join("?" * len(clean))
+    return db.x(
+        f"""UPDATE alt_downloads SET status='downloading', started_at=?,
+                sent_at=COALESCE(sent_at,?), error=NULL, updated_at=?
+            WHERE id IN ({ph}) AND status IN ('pending','error')""",
+        (now, now, now, *clean),
+    )
+
+
+def download_reopen(dl_id: int) -> None:
+    """Devuelve una fila marcada como bajando a la cola (pendiente)."""
+    db.x(
+        """UPDATE alt_downloads SET status='pending', started_at=NULL, updated_at=?
+           WHERE id=? AND status='downloading'""",
+        (_now(), dl_id),
+    )
+
+
+def download_clear_started() -> int:
+    """Devuelve a la cola las filas marcadas como bajando (para rehacer)."""
+    return db.x(
+        """UPDATE alt_downloads SET status='pending', started_at=NULL, updated_at=?
+           WHERE status='downloading' AND started_at IS NOT NULL""",
+        (_now(),),
+    )
+
+
+def download_mark_started_by_releases(release_ids: list[int]) -> int:
+    """Marca como bajando las filas de la cola de esos releases (si existen)."""
+    clean = [int(x) for x in release_ids if str(x).strip().isdigit()]
+    if not clean:
+        return 0
+    ph = ",".join("?" * len(clean))
+    rows = db.q(f"SELECT id FROM alt_downloads WHERE release_id IN ({ph})", clean)
+    return download_mark_started(ids=[r["id"] for r in rows])
 
 
 def _transmission_client():
