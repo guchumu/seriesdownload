@@ -1,0 +1,11 @@
+{# Insignias de protocolo: Torrent (WolfTorrent / .torrent importado) o eMule (eD2k de HispaShare). #}
+{% macro proto_badge(source) %}
+  {% set pk = 'torrent' if source in ('wolftorrent', 'local', 'Torrent') else 'emule' %}
+  <span class="alt-tag proto-{{ pk }}" title="{{ 'Torrent (WolfTorrent)' if pk == 'torrent' else 'eD2k (HispaShare / eMule)' }}">{{ 'Torrent' if pk == 'torrent' else 'eMule' }}</span>
+{% endmacro %}
+
+{% macro proto_names(protocols) %}
+  {% for p in protocols %}
+    <span class="alt-tag proto-{{ 'torrent' if p == 'Torrent' else 'emule' }}" title="{{ 'Descarga por torrent' if p == 'Torrent' else 'Enlaces eD2k para eMule/aMule' }}">{{ p }}</span>
+  {% endfor %}
+{% endmacro %}

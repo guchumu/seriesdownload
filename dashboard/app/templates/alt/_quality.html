@@ -1,0 +1,29 @@
+{# Chips de calidad: resolución, fuente y códec. Los enlaces conservan el resto de filtros. #}
+{% macro quality_bar(quality) %}
+{% if quality %}
+<details class="alt-qfilter" {{ 'open' if quality.active_count else '' }}>
+  <summary>
+    <span>Calidad: resolución, fuente y códec</span>
+    {% if quality.active_count %}<span class="alt-tag new">{{ quality.active_count }} activa{{ '' if quality.active_count == 1 else 's' }}</span>{% endif %}
+    <span class="alt-hint">solo se muestran releases que cumplan</span>
+  </summary>
+  <div class="alt-qbar">
+    {% for grp in quality.groups %}
+      <div class="alt-qrow">
+        <span class="alt-qlabel">{{ grp.label }}</span>
+        {% for c in grp.chips %}
+          <a class="alt-chip {{ 'active' if c.active else '' }}" href="{{ c.url }}" title="{{ 'Quitar' if c.active else 'Añadir' }} {{ c.tag }}">{{ c.tag }}</a>
+        {% endfor %}
+      </div>
+    {% endfor %}
+    {% if quality.active_count %}
+      <a class="alt-chip clear" href="{{ quality.clear_url }}">✕ Quitar calidad ({{ quality.active_count }})</a>
+    {% endif %}
+  </div>
+</details>
+{% endif %}
+{% endmacro %}
+
+{% macro quality_hidden(quality) %}
+{% if quality %}{% for dim, vals in quality.selected_list %}{% for v in vals %}<input type="hidden" name="{{ dim }}" value="{{ v }}">{% endfor %}{% endfor %}{% endif %}
+{% endmacro %}

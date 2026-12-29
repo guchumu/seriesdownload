@@ -1,0 +1,118 @@
+<div class="row g-3 mt-1" id="alt">
+  <div class="col-12">
+    <div class="sd-card alt-settings">
+      <div class="sd-card-title">Torrents / eD2k · Torrent (WolfTorrent) + eMule (HispaShare)</div>
+      <p class="hint mb-2">
+        Camino alternativo, independiente de la cola de streaming. Lee novedades y búsquedas de WolfTorrent (Torrent) y HispaShare (eMule/eD2k), permite seguirlas y prepara los enlaces para eMule/aMule o Transmission.
+        <b>No descarga vídeo por sí mismo</b>: encola enlaces y los envía al cliente que configures.
+      </p>
+      <form method="post" action="/settings/alt" class="row g-2">
+        <div class="col-12 col-lg-6">
+          <label class="form-label">Token de HispaShare</label>
+          <input class="form-control form-control-sm" type="password" name="hispa_token" autocomplete="off"
+                 placeholder="{{ 'Token guardado (déjalo vacío para conservarlo)' if alt_token_set else 'Pega aquí el token de 32 caracteres' }}">
+          <div class="d-flex flex-wrap gap-2 align-items-center mt-1">
+            <span class="alt-tag {{ 'ok' if alt_token_set else 'warn' }}">{{ 'Token configurado' if alt_token_set else 'Sin token' }}</span>
+            <label class="form-check form-check-inline mb-0 small">
+              <input class="form-check-input" type="checkbox" name="hispa_token_clear" value="1">
+              <span class="form-check-label">Borrar token</span>
+            </label>
+            <span class="hint">Se obtiene en <a href="https://www.hispashare.org/token/" target="_blank" rel="noopener">hispashare.org/token/</a> con la sesión iniciada. Límite de la API: 250 peticiones/hora.</span>
+          </div>
+        </div>
+        <div class="col-12 col-lg-6">
+          <label class="form-label">Cliente de descargas</label>
+          <select class="form-select form-select-sm" name="alt_client">
+            <option value="" {{ 'selected' if st.alt_client == '' else '' }}>Ninguno (preparar enlaces: copiar / exportar .ed2k)</option>
+            <option value="transmission" {{ 'selected' if st.alt_client == 'transmission' else '' }}>Transmission (magnet / .torrent)</option>
+            <option value="amule" {{ 'selected' if st.alt_client == 'amule' else '' }}>eMule / aMule (eD2k por amulecmd)</option>
+          </select>
+          <div class="hint mt-1">Transmission no admite eD2k; eMule/aMule no admite torrents. Puedes cambiar de cliente cuando quieras: lo pendiente se queda en la cola.</div>
+        </div>
+
+        <div class="col-12"><div class="alt-sep">Fuentes y escaneo</div></div>
+        <div class="col-12 col-md-6">
+          <div class="form-check">
+            <input class="form-check-input" type="checkbox" name="alt_wolf_enabled" id="altWolf" {{ 'checked' if st.alt_wolf_enabled == '1' }}>
+            <label class="form-check-label" for="altWolf">WolfTorrent (Torrent: novedades, búsqueda y fichas)</label>
+          </div>
+          <div class="form-check">
+            <input class="form-check-input" type="checkbox" name="alt_hispa_enabled" id="altHispa" {{ 'checked' if st.alt_hispa_enabled == '1' }}>
+            <label class="form-check-label" for="altHispa">HispaShare (eMule/eD2k: API /titles con token)</label>
+          </div>
+          <div class="form-check">
+            <input class="form-check-input" type="checkbox" name="alt_notify" id="altNotify" {{ 'checked' if st.alt_notify == '1' }}>
+            <label class="form-check-label" for="altNotify">Avisar por Telegram de lo nuevo en seguimientos (si Telegram está configurado)</label>
+          </div>
+        </div>
+        <div class="col-12 col-md-6">
+          <div class="form-check mb-1">
+            <input class="form-check-input" type="checkbox" name="alt_auto_scan" id="altAutoScan" {{ 'checked' if st.alt_auto_scan == '1' }}>
+            <label class="form-check-label" for="altAutoScan">Escanear automáticamente novedades y seguimientos</label>
+          </div>
+          <div class="row g-2">
+            <div class="col-6">
+              <label class="form-label">Cada (minutos)</label>
+              <input class="form-control form-control-sm" type="number" name="alt_scan_min" min="5" max="720" value="{{ st.alt_scan_min }}">
+            </div>
+            <div class="col-6">
+              <label class="form-label">Páginas HispaShare</label>
+              <input class="form-control form-control-sm" type="number" name="alt_scan_pages" min="1" max="5" value="{{ st.alt_scan_pages }}">
+              <div class="hint">20 títulos por página. Más páginas = más cuota.</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="col-12"><div class="alt-sep">Transmission (opcional)</div></div>
+        <div class="col-12 col-md-5">
+          <label class="form-label">URL RPC</label>
+          <input class="form-control form-control-sm" type="text" name="alt_transmission_url" value="{{ st.alt_transmission_url }}" placeholder="http://127.0.0.1:9091">
+        </div>
+        <div class="col-6 col-md-3">
+          <label class="form-label">Usuario</label>
+          <input class="form-control form-control-sm" type="text" name="alt_transmission_user" value="{{ st.alt_transmission_user }}" autocomplete="off">
+        </div>
+        <div class="col-6 col-md-4">
+          <label class="form-label">Contraseña</label>
+          <input class="form-control form-control-sm" type="password" name="alt_transmission_pass" autocomplete="off"
+                 placeholder="{{ 'Guardada (vacío = conservar)' if alt_pass_set else 'Opcional' }}">
+          <label class="form-check form-check-inline mb-0 small mt-1">
+            <input class="form-check-input" type="checkbox" name="alt_transmission_pass_clear" value="1">
+            <span class="form-check-label">Borrar contraseña</span>
+          </label>
+        </div>
+        <div class="col-12 col-md-5">
+          <label class="form-label">Carpeta de descarga en Transmission (opcional)</label>
+          <input class="form-control form-control-sm" type="text" name="alt_transmission_dir" value="{{ st.alt_transmission_dir }}" placeholder="Vacío = la carpeta por defecto de Transmission">
+        </div>
+
+        <div class="col-12"><div class="alt-sep">eMule / aMule y exportación</div></div>
+        <div class="col-12 col-md-6">
+          <label class="form-label">Ruta de <code>amulecmd</code> (opcional)</label>
+          <input class="form-control form-control-sm" type="text" name="alt_amule_cmd" value="{{ st.alt_amule_cmd }}" placeholder="/usr/bin/amulecmd">
+          <div class="hint">Con cliente «eMule / aMule» se ejecuta <code>amulecmd -c "Add &lt;ed2k&gt;"</code> por cada enlace. Si no lo tienes, exporta el <code>.ed2k</code> y ábrelo con eMule/aMule.</div>
+        </div>
+        <div class="col-12 col-md-6">
+          <label class="form-label">Carpeta para exportar .ed2k / .torrent</label>
+          <input class="form-control form-control-sm" type="text" name="alt_export_dir" value="{{ st.alt_export_dir }}" placeholder="Vacío = data/alt/outbox">
+          <div class="hint">Ruta en la máquina donde corre SerieDash. Ahí se escriben los <code>.ed2k</code> al pulsar Exportar.</div>
+        </div>
+
+        <div class="col-12 d-flex flex-wrap gap-2 align-items-center mt-2">
+          <button class="btn btn-sm btn-primary">Guardar ajustes de Torrents</button>
+          <span class="alt-hint">Último escaneo: WolfTorrent {{ alt_sources.wolftorrent.last_scan.finished_fmt if alt_sources.wolftorrent.last_scan else '—' }} · HispaShare {{ alt_sources.hispashare.last_scan.finished_fmt if alt_sources.hispashare.last_scan else '—' }}</span>
+        </div>
+      </form>
+
+      <div class="d-flex flex-wrap gap-2 mt-2">
+        <form method="post" action="/torrents/hispashare/probar">
+          <button class="btn btn-sm btn-outline-secondary">Probar HispaShare</button>
+        </form>
+        <form method="post" action="/torrents/transmission/probar">
+          <button class="btn btn-sm btn-outline-secondary">Probar Transmission</button>
+        </form>
+        <a class="btn btn-sm btn-outline-secondary" href="/torrents">Ir a Torrents</a>
+      </div>
+    </div>
+  </div>
+</div>

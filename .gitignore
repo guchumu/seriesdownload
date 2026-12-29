@@ -19,3 +19,8 @@ dashboard/tools/mp4decrypt
 
 # paquetes de actualizacion
 *.zip
+
+# cookies exportadas y tokens locales
+www.*_cookies.json
+*.cookies.json
+dashboard/data/hispa_token.txt

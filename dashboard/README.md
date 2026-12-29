@@ -54,6 +54,51 @@ docker compose up -d
    pero no encola nada; *Bajar* y *Descargar pendientes* a mano siguen
    funcionando. En series de solo aviso el botón pausa la comprobación y los avisos.
 
+## Torrents y eD2k (WolfTorrent + HispaShare)
+
+La sección **Torrents** (`/torrents`) es un camino alternativo al streaming:
+lee subidas nuevas y búsquedas de **WolfTorrent** (**Torrent**) y **HispaShare**
+(**eMule** / eD2k), deja **elegir** qué bajar, **filtrar por
+resolución/fuente/códec**, permite **seguir títulos o grupos de versión/calidad**
+para avisar de capítulos nuevos y prepara los enlaces para **eMule/aMule** o
+**Transmission**.
+
+1. **Catálogo** (`/torrents`): listado visual por **carátula, título y año**,
+   separado en **Series** y **Películas**. Cada tarjeta es un título con sus
+   protocolos (**Torrent** / **eMule**), webs, año y versiones. Al abrir una
+   tarjeta se ve la ficha agregada: para series, cada versión/calidad con
+   **Seguir grupo** / **+ Auto**; para películas, secciones **Torrent** y
+   **eMule**.
+2. **HispaShare**: copia el token de <https://www.hispashare.org/token/> (con
+   la sesión iniciada) y pégalo en *Ajustes → Torrents / eD2k*. Sin token solo
+   se lee WolfTorrent. El token también se puede dejar en `data/hispa_token.txt`.
+3. **Escanear**: pulsa *Escanear ahora* en `/torrents` o espera al escaneo
+   automático (cada 30 min por defecto).
+4. **Elegir**: en **Novedades** (`/torrents/novedades`) o **Buscar**, *Bajar*
+   encola un capítulo/versión; *Ver releases* abre la ficha del ítem; *Seguir*
+   avisa de lo que aparezca después. En cada grupo (p. ej. «HDTV-1080p» o
+   «Reescalado IA 1080p · x265-AAC · Locarro») están **Seguir grupo** y
+   **+ Auto**: sigue solo esa versión/calidad y, si quieres, auto-descarga sus
+   capítulos nuevos.
+5. **Filtrar**: en Catálogo/Novedades/Buscar, el desplegable **Calidad** permite
+   marcar resolución (4K/1080p/720p/480p/SD), fuente (HDTV, WEBRip, WEB-DL,
+   BluRay, MicroHD…) y códec (x264/x265). Varias etiquetas de la misma dimensión
+   son OR; dimensiones distintas se combinan con AND. El catálogo añade filtros
+   por fuente, **Torrent / eMule**, días, orden y texto.
+6. **Cola**: en `/torrents/cola` copia/exporta los `.ed2k`, importa un `.torrent`
+   o envía a Transmission si lo tienes configurado.
+
+- **WolfTorrent** exige Cloudflare Turnstile para el `.torrent`: la app te
+  lleva a la ficha (*Abrir*); descárgalo allí y súbelo con *Importar un
+  .torrent* para enviarlo a Transmission.
+- **HispaShare** da los enlaces `ed2k` directamente; con cliente *eMule/aMule*
+  se envían con `amulecmd`, o se exportan como `.ed2k`.
+- **Transmission** se configura en *Ajustes → Torrents / eD2k* (URL RPC,
+  usuario/contraseña) y se prueba con *Probar Transmission*.
+- Límites: cuota de 250 peticiones/hora en HispaShare; Turnstile no se
+  automatiza; `amulecmd` no se ha probado contra un aMule real.
+- Detalles, rutas, tests y próximos pasos: [`docs/torrents.md`](docs/torrents.md).
+
 ## Cookies paso a paso
 
 `exportar_cookies.bat` usa `yt-dlp` para leer el perfil por defecto del navegador

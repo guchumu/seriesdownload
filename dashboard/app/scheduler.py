@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
 from . import db, novedades, programados, service
+from .alt import service as alt_service
 
 scheduler = AsyncIOScheduler()
 
@@ -32,6 +34,30 @@ async def run_programados() -> None:
         await programados.procesar()
     except Exception as exc:  # noqa: BLE001
         db.log(f"Programados: {type(exc).__name__}: {exc}", "error")
+
+
+async def alt_scan_job() -> None:
+    """Escanea novedades de WolfTorrent/HispaShare y los seguimientos activos."""
+    st = db.settings()
+    if (st.get("alt_auto_scan") or "0") != "1":
+        return
+    try:
+        res = await alt_service.scan_all(force=False)
+    except Exception as exc:  # noqa: BLE001
+        db.log(f"Torrents: escaneo fallido: {type(exc).__name__}: {exc}"[:300], "error", "/torrents")
+        return
+    if res.get("busy"):
+        return
+    sources = res.get("sources") or {}
+    for source, data in sources.items():
+        if not data.get("ok"):
+            db.log(f"Torrents: {data.get('error', 'error')}"[:250], "warn", "/torrents")
+    if not sources and not (res.get("follows") or {}).get("follows"):
+        return
+    new = sum(int(s.get("new_releases") or 0) for s in sources.values())
+    new += int((res.get("follows") or {}).get("hits") or 0)
+    if new:
+        db.log(f"Torrents: {new} releases nuevos en el escaneo automático", "info", "/torrents")
 
 
 def _trigger() -> CronTrigger:
@@ -71,6 +97,25 @@ def configure() -> None:
         max_instances=1,
         coalesce=True,
     )
+    # Camino alternativo: novedades y seguimientos de WolfTorrent/HispaShare.
+    # Es independiente del modo Auto de la Biblioteca (aquí se decide con alt_auto_scan).
+    st = db.settings()
+    if (st.get("alt_auto_scan") or "0") == "1":
+        try:
+            minutos = max(5, int(st.get("alt_scan_min") or 30))
+        except ValueError:
+            minutos = 30
+        scheduler.add_job(
+            alt_scan_job,
+            IntervalTrigger(minutes=minutos),
+            id="alt_scan",
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+            next_run_time=datetime.now(timezone.utc) + timedelta(seconds=12),
+        )
+    elif scheduler.get_job("alt_scan"):
+        scheduler.remove_job("alt_scan")
     if not scheduler.running:
         scheduler.start()
     if db.auto_mode() != "play":
@@ -80,3 +125,8 @@ def configure() -> None:
 def next_run() -> str | None:
     job = scheduler.get_job("check_all") if scheduler.running else None
     return job.next_run_time.strftime("%Y-%m-%d %H:%M") if job and job.next_run_time else None
+
+
+def alt_next_run() -> str | None:
+    job = scheduler.get_job("alt_scan") if scheduler.running else None
+    return job.next_run_time.astimezone().strftime("%d/%m/%Y %H:%M") if job and job.next_run_time else None

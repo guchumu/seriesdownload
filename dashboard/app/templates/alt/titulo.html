@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% from "alt/_tabs.html" import alt_tabs %}
+{% from "alt/_card.html" import rel_row, group_follow %}
+{% from "alt/_proto.html" import proto_names, proto_badge %}
+{% block title %}{{ t.title }} · Catálogo{% endblock %}
+{% block content %}
+{% set here = request.url.path ~ ('?' ~ request.url.query if request.url.query else '') %}
+{{ alt_tabs('catalogo', alt_stats) }}
+
+<div class="mb-2"><a class="alt-hint" href="/torrents?clase={{ t.clase }}">← Volver al catálogo de {{ 'series' if t.clase == 'series' else 'películas' }}</a></div>
+
+<div class="alt-card mb-3 {{ 'is-followed' if t.follow else '' }}">
+  <div class="alt-card-head">
+    <div class="alt-poster-box" aria-hidden="true">
+      {% if t.poster %}<img class="alt-poster" src="{{ t.poster }}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">{% endif %}
+      <span class="alt-initials">{{ (t.title or '?')[:2]|upper }}</span>
+    </div>
+    <div class="alt-card-body">
+      <div class="alt-tags">
+        {{ proto_names(t.protocols) }}
+        <span class="alt-tag">{{ 'Serie' if t.clase == 'series' else 'Película' }}</span>
+        {% if t.is_recent %}<span class="alt-tag new">Nuevo</span>{% endif %}
+        {% if t.follow %}<span class="alt-tag ok">Siguiendo{% if t.follow.auto %} · auto{% endif %}</span>{% endif %}
+        {% if t.new_hits %}<span class="alt-tag new">{{ t.new_hits }} sin ver</span>{% endif %}
+      </div>
+      <div class="alt-title" style="font-size:1.2rem">{{ t.title }}</div>
+      <div class="alt-meta">
+        {% if t.year %}<span><b>{{ t.year }}</b></span>{% endif %}
+        {% for g in t.genres %}<span>{{ g }}</span>{% endfor %}
+        <span>{{ t.items_count }} ficha{{ '' if t.items_count == 1 else 's' }} · {{ t.releases_count }} releases</span>
+        <span>{{ t.sources|join(' · ') }}</span>
+      </div>
+      {% if t.synopsis %}<div class="alt-synopsis" style="-webkit-line-clamp:4">{{ t.synopsis }}</div>{% endif %}
+    </div>
+  </div>
+  <div class="alt-card-foot">
+    {% if t.follow %}
+      <a class="btn btn-sm btn-outline-secondary" href="/torrents/novedades?siguiendo={{ t.follow.id }}&dias=0">Ver seguimiento</a>
+      <form method="post" action="/torrents/seguir/{{ t.follow.id }}/borrar">
+        <input type="hidden" name="next" value="{{ here }}">
+        <button class="btn btn-sm btn-outline-secondary">Dejar de seguir</button>
+      </form>
+    {% else %}
+      <form method="post" action="/torrents/seguir">
+        <input type="hidden" name="item_id" value="{{ t.item_id }}">
+        <input type="hidden" name="next" value="{{ here }}">
+        <button class="btn btn-sm btn-outline-primary" title="Avisar de capítulos o versiones nuevas de este título">Seguir título</button>
+      </form>
+    {% endif %}
+    <span class="alt-hint">{% if t.clase == 'series' %}Para avisar solo de una versión/calidad, usa <b>Seguir grupo</b> en cada grupo.{% else %}Puedes seguir el título para avisar de versiones nuevas.{% endif %}</span>
+  </div>
+</div>
+
+{% if t.groups %}
+  {% for g in t.groups %}
+  <details class="alt-group alt-title-group" {{ 'open' if loop.first else '' }}>
+    <summary>
+      <span class="g-label">{{ g.label }}</span>
+      {{ proto_names(g.protocols) }}
+      <span class="g-count">· {{ g.count }} {{ 'archivo' if g.count == 1 else 'archivos' }} · {{ g.sources|join(' · ') }}</span>
+      {{ group_follow(g, g.item, here) }}
+      <form method="post" action="/torrents/bajar" class="d-inline g-bulk">
+        <input type="hidden" name="next" value="{{ here }}">
+        <input type="hidden" name="release_ids" value="{{ g.bajar_ids }}">
+        <button class="btn btn-sm {{ 'btn-primary' if g.has_link else 'btn-outline-secondary' }}"
+                onclick="event.stopPropagation()"
+                title="{{ 'Encolar todos los archivos de esta versión' if g.has_link else 'Encolar recordatorios; abre cada ficha para el .torrent' }}">
+          {{ 'Bajar versión' if g.has_link else 'Encolar' }} ({{ g.count }})
+        </button>
+      </form>
+    </summary>
+    <div class="alt-group-body">
+      {% for r in g.releases %}
+        {{ rel_row(r, here, grouped=true) }}
+      {% endfor %}
+    </div>
+  </details>
+  {% endfor %}
+{% elif t.sections %}
+  {% for sec in t.sections %}
+  <div class="sd-card mb-2">
+    <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
+      {{ proto_badge(sec.protocol) }}
+      <span class="alt-hint">{{ sec.sources|join(' · ') }} · {{ sec.count }} versión{{ '' if sec.count == 1 else 'es' }}</span>
+    </div>
+    <div class="alt-releases" style="border-top:0;background:transparent;padding:0">
+      <div class="alt-group-body">
+        {% for r in sec.releases %}
+          {{ rel_row(r, here, grouped=false) }}
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+  {% endfor %}
+{% else %}
+  <div class="alt-empty">Sin releases detectados en las fichas de este título.</div>
+{% endif %}
+
+<p class="alt-hint mt-2">
+  <b>Torrent</b> (WolfTorrent / .torrent importado): «Abrir» lleva a la ficha para bajar el <code>.torrent</code>; «Encolar» lo apunta.
+  <b>eMule</b> (HispaShare): «Bajar» encola el enlace <code>ed2k</code>; «Copiar» lo copia y «Exportar» lo guarda como <code>.ed2k</code>.
+</p>
+{% endblock %}

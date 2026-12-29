@@ -21,6 +21,7 @@
         <li class="nav-item"><a class="nav-link {{ 'active' if path == '/' else '' }}" href="/">Panel</a></li>
         <li class="nav-item"><a class="nav-link {{ 'active' if path.startswith('/library') or path.startswith('/series') else '' }}" href="/library">Biblioteca</a></li>
         <li class="nav-item"><a class="nav-link {{ 'active' if path.startswith('/novedades') else '' }}" href="/novedades">Novedades</a></li>
+        <li class="nav-item"><a class="nav-link {{ 'active' if path.startswith('/torrents') else '' }}" href="/torrents">Torrents{% if alt_badge %} <span class="sd-nav-badge" title="{{ alt_badge }} novedades en seguimientos">{{ alt_badge }}</span>{% endif %}</a></li>
         <li class="nav-item"><a class="nav-link {{ 'active' if path.startswith('/add') or path.startswith('/search') else '' }}" href="/add">Añadir</a></li>
         <li class="nav-item"><a class="nav-link {{ 'active' if path.startswith('/pendientes') else '' }}" href="/pendientes">Pendientes</a></li>
         <li class="nav-item"><a class="nav-link {{ 'active' if path.startswith('/queue') else '' }}" href="/queue">Cola{% if auto.queue_paused %} <span class="text-warning" title="Cola pausada">⏸</span>{% endif %}</a></li>

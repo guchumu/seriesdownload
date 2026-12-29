@@ -1,0 +1,526 @@
+
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//ES" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html lang="es" xmlns:og="http://ogp.me/ns#" xmlns="http://www.w3.org/1999/xhtml" xml:lang="es">
+<head>
+    <script src="/assets/dist/wolf-privacy.js?v=5bb54560f4769da1" defer></script>
+    <script src="/assets/dist/wolf-offline.js?v=bba6041dcaf47dbe" defer></script>
+
+    <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+    <meta http-equiv="Content-Language" content="es" />
+    <meta name="viewport" content="width=device-width, initial-scale=1"/>
+    <meta name="description" content="Con nuestro buscador puedes realizar consultas en busca de todos los torrents que tenemos disponibles." />
+    <link rel="icon" href="/assets/WolfFav.ico?v=2" type="image/x-icon" sizes="16x16 32x32 48x48" />
+    <link rel="icon" href="/assets/images/wolf-favicon.svg?v=1" type="image/svg+xml" sizes="any" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/assets/images/touch-icon.png?v=2" />
+    <link rel="apple-touch-icon" sizes="76x76" href="/assets/images/touch-icon-ipad.png?v=2" />
+    <link rel="apple-touch-icon" sizes="120x120" href="/assets/images/touch-icon-iphone-retina.png?v=2" />
+    <link rel="apple-touch-icon" sizes="152x152" href="/assets/images/touch-icon-ipad-retina.png?v=2" />
+    <link href="https://wolftorrent.com/buscar/house" rel="canonical" />
+    <link href="https://wolftorrent.com/" rel="home" />
+    <title>Búsqueda | WolfTorrent</title>
+    <meta name="DC.Title" content="Búsqueda | WolfTorrent" />
+	<meta name="Author" content="WolfTorrent" />
+	<meta name="Subject" content="Peliculas, Series, Documentales, Torrents" />
+
+	<meta name="Robots" content="index, follow, all" />
+    <meta name="revisit" content="1 days" />
+	<meta name="Distribution" content="Global" />
+	<meta name="googlebot" content="index, follow, all" />
+    <meta property="og:locale" content="es_ES" />
+      <meta property="og:type" content="Website"/>
+      <meta property="og:title" content="Búsqueda | WolfTorrent" />
+      <meta property="og:description" content="Con nuestro buscador puedes realizar consultas en busca de todos los torrents que tenemos disponibles." />
+      <meta property="og:url" content="https://wolftorrent.com/buscar/house" />
+      <meta property="og:site_name" content="WolfTorrent"/>
+      <meta property="og:image" content="https://wolftorrent.com/assets/images/wolftorrent-social.jpg?v=1.0"/>
+      <meta property="og:image:secure_url" content="https://wolftorrent.com/assets/images/wolftorrent-social.jpg?v=1.0" />
+      <meta property="og:image:type" content="image/jpeg" />
+      <meta property="og:image:width" content="1200" />
+      <meta property="og:image:height" content="630" />
+      <meta property="og:image:alt" content="WolfTorrent: películas, series y documentales por torrent" />
+      <meta name="twitter:card" content="summary_large_image" />
+      <meta name="twitter:title" content="Búsqueda | WolfTorrent" />
+      <meta name="twitter:description" content="Con nuestro buscador puedes realizar consultas en busca de todos los torrents que tenemos disponibles." />
+      <meta name="twitter:image" content="https://wolftorrent.com/assets/images/wolftorrent-social.jpg?v=1.0" />
+
+
+    <link rel="preload" href="/assets/fonts/dm-sans/dm-sans-v17-latin.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="/assets/fonts/oswald/oswald-v57-latin.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="/assets/css/wolf-tw.css?v=43a041bb82642ec8">
+    <link rel="stylesheet" href="/assets/css/wolf-theme.css?v=b353a29caf5cc020">
+    <link rel="stylesheet" href="/assets/css/wolf-navigation.css?v=c0f3109fc69bc2e8">    <link rel="stylesheet" href="/assets/css/wolf-community-invitation.css?v=ea44a7b849fcde4f">                        <link rel="preconnect" href="https://images.weserv.nl">
+</head>
+<body class="dark min-h-screen bg-wolf-bg font-sans text-wolf-text antialiased" itemscope itemtype="http://schema.org/WebPage" data-lang="es">
+
+    <div id="wolf-toast" class="wolf-toast" role="status" aria-live="polite">Contraseña copiada</div>
+    <a class="wolf-skip-link" href="#contenido">Saltar al contenido</a>
+<header class="wolf-header">
+    <div class="wolf-shell wolf-header-inner">
+        <a href="/" class="wolf-brand" aria-label="WolfTorrent: inicio">
+            <img src="/assets/images/wolftorrent.svg?v=1.0" width="230" height="44" alt="WolfTorrent">
+        </a>
+        <nav class="wolf-desktop-nav" aria-label="Principal">
+            <ul>
+                                    <li><a href="/">Inicio</a></li>
+                                    <li><a href="/ultimos">Estrenos</a></li>
+                                    <li><a href="/ayuda">Ayuda</a></li>
+                                    <li><a href="/contacto">Contacto</a></li>
+                                    <li><a href="/cuenta" class="wolf-nav-account"><svg class="wolf-icon" aria-hidden="true"><use href="/assets/images/wolf-icons.svg?v=3#user"></use></svg>Mi cuenta</a></li>
+                            </ul>
+        </nav>
+        <form action="/buscar" method="GET" id="search" class="wolf-search" role="search">
+            <div class="search-wrapper">
+                <label class="sr-only" for="query">Buscar en todo el catálogo</label>
+                <input type="search" name="q" id="query" minlength="3" maxlength="120" autocomplete="off" required
+                       placeholder="Buscar películas, series..." role="combobox" aria-autocomplete="list" aria-controls="liveSearchResults" aria-expanded="false">
+                <span id="liveSearchLoading" class="hidden" aria-hidden="true"><span class="wolf-search-spinner"></span></span>
+                <div id="liveSearchResults"></div>
+                <span id="liveSearchStatus" class="sr-only" role="status" aria-live="polite"></span>
+            </div>
+            <button type="submit" name="Buscar" value="Buscar" aria-label="Buscar"><svg class="wolf-icon" aria-hidden="true"><use href="/assets/images/wolf-icons.svg?v=3#search"></use></svg></button>
+        </form>
+        <button type="button" id="wolf-nav-toggle" class="wolf-menu-toggle" aria-label="Abrir menú" aria-controls="wolf-mobile-nav" aria-expanded="false">
+            <svg class="wolf-icon" aria-hidden="true"><use href="/assets/images/wolf-icons.svg?v=3#menu"></use></svg><span>Menú</span>
+        </button>
+    </div>
+    <nav id="wolf-mobile-nav" class="hidden" aria-label="Menú móvil">
+        <ul class="wolf-shell">
+                            <li><a href="/">Inicio</a></li>
+                            <li><a href="/ultimos">Estrenos</a></li>
+                            <li><a href="/ayuda">Ayuda</a></li>
+                            <li><a href="/contacto">Contacto</a></li>
+                            <li><a href="/cuenta" class="wolf-nav-account"><svg class="wolf-icon" aria-hidden="true"><use href="/assets/images/wolf-icons.svg?v=3#user"></use></svg>Mi cuenta</a></li>
+                    </ul>
+    </nav>
+</header>
+
+<noscript><style>@media(max-width:959px){#wolf-mobile-nav.hidden{display:block}.wolf-menu-toggle{display:none}}</style></noscript>
+    <nav aria-label="Explorar el catálogo" class="wolf-categories">
+    <div class="wolf-shell wolf-categories-inner">
+        <span class="wolf-explore-label">Explorar</span>
+                <a class="wolf-category-title wolf-category-direct" href="/peliculas"><svg class="wolf-icon" aria-hidden="true"><use href="/assets/images/wolf-icons.svg?v=3#film"></use></svg><span>Películas</span></a>
+                <a class="wolf-category-title wolf-category-direct" href="/series"><svg class="wolf-icon" aria-hidden="true"><use href="/assets/images/wolf-icons.svg?v=3#series"></use></svg><span>Series</span></a>
+                <a class="wolf-category-title wolf-category-direct" href="/documentales"><svg class="wolf-icon" aria-hidden="true"><use href="/assets/images/wolf-icons.svg?v=3#documentary"></use></svg><span>Documentales</span></a>
+                <a class="wolf-category-title wolf-category-direct" href="/animaciones"><svg class="wolf-icon" aria-hidden="true"><use href="/assets/images/wolf-icons.svg?v=3#animation"></use></svg><span>Animaciones</span></a>
+                <a class="wolf-category-title wolf-category-direct" href="/telenovelas"><svg class="wolf-icon" aria-hidden="true"><use href="/assets/images/wolf-icons.svg?v=3#telenovela"></use></svg><span>Telenovelas</span></a>
+            </div>
+</nav>
+    <div class="wolf-shell">
+        <main id="contenido" class="wolf-main" tabindex="-1" data-wolf-navigation="1">
+                            <section id="buscador" class="wolf-search-page" data-wolf-catalog="search" data-catalog-url="/buscar/house" data-catalog-checkpoint="e1e3fd017ff051d094615db31b97a9ea5f1c24b812569bf8a5ecd5702290ccda">
+    <header class="wolf-page-heading wolf-catalog-heading">
+        <div><p class="wolf-eyebrow">Búsqueda</p><h1>Resultados para «house»</h1></div>
+        <span class="wolf-catalog-total">137 títulos</span>    </header>
+            <nav class="wolf-search-types" aria-label="Ver resultados por categoría">
+                        <a href="/peliculas/filtrar/q/house">Películas<span>57</span></a>
+                        <a href="/series/filtrar/q/house">Series<span>76</span></a>
+                        <a href="/documentales/filtrar/q/house">Documentales<span>4</span></a>
+                    </nav>
+        <div class="wolf-catalog-meta"><span>137 títulos encontrados</span><span data-catalog-count>24 mostrados</span></div>
+        <div data-catalog-results>
+                <section class="wolf-collection">
+            <div class="wolf-section-heading">
+                <h2><svg class="wolf-icon" aria-hidden="true"><use href="/assets/images/wolf-icons.svg?v=3#film"></use></svg>Películas</h2>
+                <a href="/peliculas/filtrar/q/house/orden/titulo">Ver todas<svg class="wolf-icon" aria-hidden="true"><use href="/assets/images/wolf-icons.svg?v=3#arrow-right"></use></svg></a>
+            </div>
+            <div class="wolf-grid">        <article class="wolf-card">
+            <a class="wolf-card-poster" href="/pelicula/4uktk" tabindex="-1" aria-hidden="true">
+                    <img src="https://images.weserv.nl/?url=https%3A%2F%2Fwolftorrent.com%2Fcaratulas%2Fpeliculas%2FODIxMyBHYWN5IEhvdXNlLmpwZw%2F8213%2520Gacy%2520House-%255BWolfTorrent%255D.jpg&amp;output=webp&amp;w=120&amp;h=165&amp;fit=inside&amp;we=1&amp;q=85" data-original="/caratulas/peliculas/ODIxMyBHYWN5IEhvdXNlLmpwZw/8213%20Gacy%20House-%5BWolfTorrent%5D.jpg" width="120" height="165" alt="8213: Gacy House [Subs. integrados]." loading="lazy" decoding="async">
+            </a>
+            <div class="wolf-card-content">
+                <h3 class="wolf-card-title"><a class="wolf-card-main" href="/pelicula/4uktk" aria-label="Ver ficha: 8213: Gacy House [Subs. integrados].">8213: Gacy House [Subs. integrados].</a></h3>
+                <p class="wolf-card-meta"><span>2010</span><span>Terror</span><span>Misterio</span></p>                <p class="wolf-card-summary">John Wayne Gacy asesino a 33 hombres jovenes y muchachos entre 1972 y 1978 en los suburbios de Chicago. 26 cadaveres fueron encontrados bajo el sotano de su casa y otros tres fueron enterrados en el…</p>                <p class="wolf-card-date" data-wolf-age><span data-wolf-age-label>Añadido</span> <time data-wolf-age-date datetime="2010-10-22T02:44:32Z">22/10/2010</time></p>            </div>
+                        <ul class="wolf-card-files" aria-label="Archivos de 8213: Gacy House [Subs. integrados].">
+                                                            <li class="wolf-card-file">
+                    <a class="wolf-card-format" href="/pelicula/4uktk"><strong>DVDRip</strong></a>
+                    <span class="wolf-card-size">686,95 MB</span>                                        <button type="button" class="protected-download wolf-card-download" data-content-code="4uktk" data-tabla="peliculas" aria-label="Descargar 8213: Gacy House [Subs. integrados].: DVDRip"><svg class="wolf-icon" aria-hidden="true"><use href="/assets/images/wolf-icons.svg?v=3#download"></use></svg><span>Descargar</span></button>
+                                    </li>
+                            </ul>
+                                </article>
+                <article class="wolf-card">
+            <a class="wolf-card-poster" href="/pelicula/mju4zx" tabindex="-1" aria-hidden="true">
+                    <img src="https://images.weserv.nl/?url=https%3A%2F%2Fwolftorrent.com%2Fcaratulas%2Fpeliculas%2FQSBIYXVudGVkIEhvdXNlIDIuanBn%2FA%2520Haunted%2520House%25202-%255BWolfTorrent%255D.jpg&amp;output=webp&amp;w=120&amp;h=165&amp;fit=inside&amp;we=1&amp;q=85" data-original="/caratulas/peliculas/QSBIYXVudGVkIEhvdXNlIDIuanBn/A%20Haunted%20House%202-%5BWolfTorrent%5D.jpg" width="120" height="165" alt="A Haunted House 2 [Subs. integrados]." loading="lazy" decoding="async">
+            </a>
+            <div class="wolf-card-content">
+                <h3 class="wolf-card-title"><a class="wolf-card-main" href="/pelicula/mju4zx" aria-label="Ver ficha: A Haunted House 2 [Subs. integrados].">A Haunted House 2 [Subs. integrados].</a></h3>
+                <p class="wolf-card-meta"><span>2014</span><span>Comedia</span><span>Terror</span></p>                <p class="wolf-card-summary">Después de haber exorcizado los demonios de su ex, Malcolm comienza de nuevo con su nueva novia y sus dos hijos. Después de mudarse a la casa de sus sueños, sin embargo, Malcolm está rodeado una vez…</p>                <p class="wolf-card-date" data-wolf-age><span data-wolf-age-label>Añadido</span> <time data-wolf-age-date datetime="2014-07-18T23:29:42Z">18/07/2014</time></p>            </div>
+                        <ul class="wolf-card-files" aria-label="Archivos de A Haunted House 2 [Subs. integrados].">
+                                                            <li class="wolf-card-file">
+                    <a class="wolf-card-format" href="/pelicula/mju4zx"><strong>DVDRip</strong></a>
+                    <span class="wolf-card-size">695,8 MB</span>                                        <button type="button" class="protected-download wolf-card-download" data-content-code="mju4zx" data-tabla="peliculas" aria-label="Descargar A Haunted House 2 [Subs. integrados].: DVDRip"><svg class="wolf-icon" aria-hidden="true"><use href="/assets/images/wolf-icons.svg?v=3#download"></use></svg><span>Descargar</span></button>
+                                    </li>
+                            </ul>
+                                </article>
+                <article class="wolf-card">
+            <a class="wolf-card-poster" href="/pelicula/k3ybf6" tabindex="-1" aria-hidden="true">
+                    <img src="https://images.weserv.nl/?url=https%3A%2F%2Fwolftorrent.com%2Fcaratulas%2Fpeliculas%2FQWxwaGEgSG91c2UuanBn%2FAlpha%2520House-%255BWolfTorrent%255D.jpg&amp;output=webp&amp;w=120&amp;h=165&amp;fit=inside&amp;we=1&amp;q=85" data-original="/caratulas/peliculas/QWxwaGEgSG91c2UuanBn/Alpha%20House-%5BWolfTorrent%5D.jpg" width="120" height="165" alt="Alpha House [Subs. integrados]." loading="lazy" decoding="async">
+            </a>
+            <div class="wolf-card-content">
+                <h3 class="wolf-card-title"><a class="wolf-card-main" href="/pelicula/k3ybf6" aria-label="Ver ficha: Alpha House [Subs. integrados].">Alpha House [Subs. integrados].</a></h3>
+                <p class="wolf-card-meta"><span>2014</span><span>Comedia</span></p>                <p class="wolf-card-summary">Cuando dos promesas de primer año son aceptados en la fraternidad Alpha House, piensan que lo tienen todo. Es decir, hasta que el vicedecano obliga a los Alphas a compartir su casa con una hermandad…</p>                <p class="wolf-card-date" data-wolf-age><span data-wolf-age-label>Añadido</span> <time data-wolf-age-date datetime="2014-05-22T01:03:15Z">22/05/2014</time></p>            </div>
+                        <ul class="wolf-card-files" aria-label="Archivos de Alpha House [Subs. integrados].">
+                                                            <li class="wolf-card-file">
+                    <a class="wolf-card-format" href="/pelicula/k3ybf6"><strong>DVDRip</strong></a>
+                    <span class="wolf-card-size">669,29 MB</span>                                        <button type="button" class="protected-download wolf-card-download" data-content-code="k3ybf6" data-tabla="peliculas" aria-label="Descargar Alpha House [Subs. integrados].: DVDRip"><svg class="wolf-icon" aria-hidden="true"><use href="/assets/images/wolf-icons.svg?v=3#download"></use></svg><span>Descargar</span></button>
+                                    </li>
+                            </ul>
+                                </article>
+                <article class="wolf-card">
+            <a class="wolf-card-poster" href="/pelicula/b9k5a8" tabindex="-1" aria-hidden="true">
+                    <img src="https://images.weserv.nl/?url=https%3A%2F%2Fwolftorrent.com%2Fcaratulas%2Fpeliculas%2FNDA2ZjNjZmNjM2UxNDg2OTQxODdjM2ExMTg1MDU4ZGJfTC5qcGc%2F406f3cfcc3e148694187c3a1185058db_L-%255BWolfTorrent%255D.jpg&amp;output=webp&amp;w=120&amp;h=165&amp;fit=inside&amp;we=1&amp;q=85" data-original="/caratulas/peliculas/NDA2ZjNjZmNjM2UxNDg2OTQxODdjM2ExMTg1MDU4ZGJfTC5qcGc/406f3cfcc3e148694187c3a1185058db_L-%5BWolfTorrent%5D.jpg" width="120" height="165" alt="Blumhouse. Jóvenes y brujas" loading="lazy" decoding="async">
+            </a>
+            <div class="wolf-card-content">
+                <h3 class="wolf-card-title"><a class="wolf-card-main" href="/pelicula/b9k5a8" aria-label="Ver ficha: Blumhouse. Jóvenes y brujas">Blumhouse. Jóvenes y brujas</a></h3>
+                <p class="wolf-card-meta"><span>2020</span><span>Terror</span><span>Fantasía</span></p>                <p class="wolf-card-summary">Un grupo de estudiantes de instituto decide formar un aquelarre de brujas. Secuela de &quot;The Craft&quot;, estrenada originalmente en 1996.</p>                <p class="wolf-card-date" data-wolf-age><span data-wolf-age-label>Añadido</span> <time data-wolf-age-date datetime="2021-06-23T10:26:11Z">23/06/2021</time></p>            </div>
+                        <ul class="wolf-card-files" aria-label="Archivos de Blumhouse. Jóvenes y brujas">
+                                                            <li class="wolf-card-file">
+                    <a class="wolf-card-format" href="/pelicula/b9k5a8"><strong>4K</strong></a>
+                    <span class="wolf-card-size">14,4 GB</span>                                        <button type="button" class="protected-download wolf-card-download" data-content-code="b9k5a8" data-tabla="peliculas" aria-label="Descargar Blumhouse. Jóvenes y brujas: 4K"><svg class="wolf-icon" aria-hidden="true"><use href="/assets/images/wolf-icons.svg?v=3#download"></use></svg><span>Descargar</span></button>
+                                    </li>
+                            </ul>
+                                </article>
+                <article class="wolf-card">
+            <a class="wolf-card-poster" href="/pelicula/7m8caw" tabindex="-1" aria-hidden="true">
+                    <img src="https://images.weserv.nl/?url=https%3A%2F%2Fwolftorrent.com%2Fcaratulas%2Fpeliculas%2FQ2xvd25ob3VzZSBQYXlhc29zIEFzZXNpbm9zLmpwZw%2FClownhouse%2520Payasos%2520Asesinos-%255BWolfTorrent%255D.jpg&amp;output=webp&amp;w=120&amp;h=165&amp;fit=inside&amp;we=1&amp;q=85" data-original="/caratulas/peliculas/Q2xvd25ob3VzZSBQYXlhc29zIEFzZXNpbm9zLmpwZw/Clownhouse%20Payasos%20Asesinos-%5BWolfTorrent%5D.jpg" width="120" height="165" alt="Clownhouse (Payasos Asesinos)." loading="lazy" decoding="async">
+            </a>
+            <div class="wolf-card-content">
+                <h3 class="wolf-card-title"><a class="wolf-card-main" href="/pelicula/7m8caw" aria-label="Ver ficha: Clownhouse (Payasos Asesinos).">Clownhouse (Payasos Asesinos).</a></h3>
+                <p class="wolf-card-meta"><span>1989</span><span>Terror</span></p>                <p class="wolf-card-summary">Tres hermanos se quedan solos en casa durante una oscura noche. Un trío de psicóticos se escapa de un manicomio y mata a tres payasos tomando sus identidades.</p>                <p class="wolf-card-date" data-wolf-age><span data-wolf-age-label>Añadido</span> <time data-wolf-age-date datetime="2009-09-13T03:31:16Z">13/09/2009</time></p>            </div>
+                        <ul class="wolf-card-files" aria-label="Archivos de Clownhouse (Payasos Asesinos).">
+                                                            <li class="wolf-card-file">
+                    <a class="wolf-card-format" href="/pelicula/7m8caw"><strong>DVDRip</strong></a>
+                    <span class="wolf-card-size">718,9 MB</span>                                        <button type="button" class="protected-download wolf-card-download" data-content-code="7m8caw" data-tabla="peliculas" aria-label="Descargar Clownhouse (Payasos Asesinos).: DVDRip"><svg class="wolf-icon" aria-hidden="true"><use href="/assets/images/wolf-icons.svg?v=3#download"></use></svg><span>Descargar</span></button>
+                                    </li>
+                            </ul>
+                                </article>
+                <article class="wolf-card">
+            <a class="wolf-card-poster" href="/pelicula/knrdah" tabindex="-1" aria-hidden="true">
+                    <img src="https://images.weserv.nl/?url=https%3A%2F%2Fwolftorrent.com%2Fcaratulas%2Fpeliculas%2FRGFyayBIb3VzZWUuanBn%2FDark%2520Housee-%255BWolfTorrent%255D.jpg&amp;output=webp&amp;w=120&amp;h=165&amp;fit=inside&amp;we=1&amp;q=85" data-original="/caratulas/peliculas/RGFyayBIb3VzZWUuanBn/Dark%20Housee-%5BWolfTorrent%5D.jpg" width="120" height="165" alt="Dark House (Haunted) [Subs. integrados]." loading="lazy" decoding="async">
+            </a>
+            <div class="wolf-card-content">
+                <h3 class="wolf-card-title"><a class="wolf-card-main" href="/pelicula/knrdah" aria-label="Ver ficha: Dark House (Haunted) [Subs. integrados].">Dark House (Haunted) [Subs. integrados].</a></h3>
+                <p class="wolf-card-meta"><span>2014</span><span>Terror</span></p>                <p class="wolf-card-summary">Nick Di Santo vive atormentado por su habilidad de tocar a alguien y ver exactamente como morirá. En su 23º cumpleaños, Nick es convocado por su madre en el manicomio donde fue ingresado desde su niñ…</p>                <p class="wolf-card-date" data-wolf-age><span data-wolf-age-label>Añadido</span> <time data-wolf-age-date datetime="2014-03-28T02:15:14Z">28/03/2014</time></p>            </div>
+                        <ul class="wolf-card-files" aria-label="Archivos de Dark House (Haunted) [Subs. integrados].">
+                                                            <li class="wolf-card-file">
+                    <a class="wolf-card-format" href="/pelicula/knrdah"><strong>DVDRip</strong></a>
+                    <span class="wolf-card-size">1,12 GB</span>                                        <button type="button" class="protected-download wolf-card-download" data-content-code="knrdah" data-tabla="peliculas" aria-label="Descargar Dark House (Haunted) [Subs. integrados].: DVDRip"><svg class="wolf-icon" aria-hidden="true"><use href="/assets/images/wolf-icons.svg?v=3#download"></use></svg><span>Descargar</span></button>
+                                    </li>
+                            </ul>
+                                </article>
+                <article class="wolf-card">
+            <a class="wolf-card-poster" href="/pelicula/zu8p8" tabindex="-1" aria-hidden="true">
+                    <img src="https://images.weserv.nl/?url=https%3A%2F%2Fwolftorrent.com%2Fcaratulas%2Fpeliculas%2FRGFyayBIb3VzZS5qcGc%2FDark%2520House-%255BWolfTorrent%255D.jpg&amp;output=webp&amp;w=120&amp;h=165&amp;fit=inside&amp;we=1&amp;q=85" data-original="/caratulas/peliculas/RGFyayBIb3VzZS5qcGc/Dark%20House-%5BWolfTorrent%5D.jpg" width="120" height="165" alt="Dark House [Subs. integrados]." loading="lazy" decoding="async">
+            </a>
+            <div class="wolf-card-content">
+                <h3 class="wolf-card-title"><a class="wolf-card-main" href="/pelicula/zu8p8" aria-label="Ver ficha: Dark House [Subs. integrados].">Dark House [Subs. integrados].</a></h3>
+                <p class="wolf-card-meta"><span>2009</span><span>Terror</span></p>                <p class="wolf-card-summary">Traumatizada por una horrible masacre ocurrida durante su infancia, Claire Thompson (Meghan Ory) intenta exorcitar sus demonios regresando a la vieja mansion en la que todo ocurrio. Actualmente la ma…</p>                <p class="wolf-card-date" data-wolf-age><span data-wolf-age-label>Añadido</span> <time data-wolf-age-date datetime="2010-10-10T16:05:31Z">10/10/2010</time></p>            </div>
+                        <ul class="wolf-card-files" aria-label="Archivos de Dark House [Subs. integrados].">
+                                                            <li class="wolf-card-file">
+                    <a class="wolf-card-format" href="/pelicula/zu8p8"><strong>DVDRip</strong></a>
+                    <span class="wolf-card-size">745,41 MB</span>                                        <button type="button" class="protected-download wolf-card-download" data-content-code="zu8p8" data-tabla="peliculas" aria-label="Descargar Dark House [Subs. integrados].: DVDRip"><svg class="wolf-icon" aria-hidden="true"><use href="/assets/images/wolf-icons.svg?v=3#download"></use></svg><span>Descargar</span></button>
+                                    </li>
+                            </ul>
+                                </article>
+                <article class="wolf-card">
+            <a class="wolf-card-poster" href="/pelicula/7udsnh" tabindex="-1" aria-hidden="true">
+                    <img src="https://images.weserv.nl/?url=https%3A%2F%2Fwolftorrent.com%2Fcaratulas%2Fpeliculas%2FRGVhdGggSG91c2UuanBn%2FDeath%2520House-%255BWolfTorrent%255D.jpg&amp;output=webp&amp;w=120&amp;h=165&amp;fit=inside&amp;we=1&amp;q=85" data-original="/caratulas/peliculas/RGVhdGggSG91c2UuanBn/Death%20House-%5BWolfTorrent%5D.jpg" width="120" height="165" alt="Death House [Subs. integrados]." loading="lazy" decoding="async">
+            </a>
+            <div class="wolf-card-content">
+                <h3 class="wolf-card-title"><a class="wolf-card-main" href="/pelicula/7udsnh" aria-label="Ver ficha: Death House [Subs. integrados].">Death House [Subs. integrados].</a></h3>
+                <p class="wolf-card-meta"><span>2017</span><span>Acción</span><span>Crimen</span></p>                <p class="wolf-card-summary">Un corte eléctrico provoca que dos agentes queden encerrados en una prisión llena de maníacos homicidas. Mientras intentan salir con vida de ese infierno, los agentes descubren algo que sobrepasa el…</p>                <p class="wolf-card-date" data-wolf-age><span data-wolf-age-label>Añadido</span> <time data-wolf-age-date datetime="2019-04-19T13:51:17Z">19/04/2019</time></p>            </div>
+                        <ul class="wolf-card-files" aria-label="Archivos de Death House [Subs. integrados].">
+                                                            <li class="wolf-card-file">
+                    <a class="wolf-card-format" href="/pelicula/7udsnh"><strong>HDRip</strong></a>
+                    <span class="wolf-card-size">1,48 GB</span>                                        <button type="button" class="protected-download wolf-card-download" data-content-code="7udsnh" data-tabla="peliculas" aria-label="Descargar Death House [Subs. integrados].: HDRip"><svg class="wolf-icon" aria-hidden="true"><use href="/assets/images/wolf-icons.svg?v=3#download"></use></svg><span>Descargar</span></button>
+                                    </li>
+                            </ul>
+                                </article>
+                <article class="wolf-card">
+            <a class="wolf-card-poster" href="/pelicula/za3he2" tabindex="-1" aria-hidden="true">
+                    <img src="https://images.weserv.nl/?url=https%3A%2F%2Fwolftorrent.com%2Fcaratulas%2Fpeliculas%2FRWRnYXIgQWxsYW4gUG9lcyBMaWdodGhvdXNlIEtlZXBlciBoZHJpcC5qcGc%2FEdgar%2520Allan%2520Poes%2520Lighthouse%2520Keeper%2520hdrip-%255BWolfTorrent%255D.jpg&amp;output=webp&amp;w=120&amp;h=165&amp;fit=inside&amp;we=1&amp;q=85" data-original="/caratulas/peliculas/RWRnYXIgQWxsYW4gUG9lcyBMaWdodGhvdXNlIEtlZXBlciBoZHJpcC5qcGc/Edgar%20Allan%20Poes%20Lighthouse%20Keeper%20hdrip-%5BWolfTorrent%5D.jpg" width="120" height="165" alt="Edgar Allan Poes Lighthouse Keeper" loading="lazy" decoding="async">
+            </a>
+            <div class="wolf-card-content">
+                <h3 class="wolf-card-title"><a class="wolf-card-main" href="/pelicula/za3he2" aria-label="Ver ficha: Edgar Allan Poes Lighthouse Keeper">Edgar Allan Poes Lighthouse Keeper</a></h3>
+                <p class="wolf-card-meta"><span>2016</span><span>Suspense</span></p>                <p class="wolf-card-summary">Un joven naufrago despierta en una playa remota. Ve un faro y herido y con amnesia, recibe la ayuda del farero, Walsh, un hombre enigmático.</p>                <p class="wolf-card-date" data-wolf-age><span data-wolf-age-label>Añadido</span> <time data-wolf-age-date datetime="2017-11-30T18:18:53Z">30/11/2017</time></p>            </div>
+                        <ul class="wolf-card-files" aria-label="Archivos de Edgar Allan Poes Lighthouse Keeper">
+                                                            <li class="wolf-card-file">
+                    <a class="wolf-card-format" href="/pelicula/za3he2"><strong>HDRip</strong></a>
+                    <span class="wolf-card-size">1,53 GB</span>                                        <button type="button" class="protected-download wolf-card-download" data-content-code="za3he2" data-tabla="peliculas" aria-label="Descargar Edgar Allan Poes Lighthouse Keeper: HDRip"><svg class="wolf-icon" aria-hidden="true"><use href="/assets/images/wolf-icons.svg?v=3#download"></use></svg><span>Descargar</span></button>
+                                    </li>
+                            </ul>
+                                </article>
+                <article class="wolf-card">
+            <a class="wolf-card-poster" href="/pelicula/fzhr62" tabindex="-1" aria-hidden="true">
+                    <img src="https://images.weserv.nl/?url=https%3A%2F%2Fwolftorrent.com%2Fcaratulas%2Fpeliculas%2FSG91c2Ugb2YgdGhlIERlYWQgMi5qcGc%2FHouse%2520of%2520the%2520Dead%25202-%255BWolfTorrent%255D.jpg&amp;output=webp&amp;w=120&amp;h=165&amp;fit=inside&amp;we=1&amp;q=85" data-original="/caratulas/peliculas/SG91c2Ugb2YgdGhlIERlYWQgMi5qcGc/House%20of%20the%20Dead%202-%5BWolfTorrent%5D.jpg" width="120" height="165" alt="El amanecer de los zombies (House of the Dead 2)." loading="lazy" decoding="async">
+            </a>
+            <div class="wolf-card-content">
+                <h3 class="wolf-card-title"><a class="wolf-card-main" href="/pelicula/fzhr62" aria-label="Ver ficha: El amanecer de los zombies (House of the Dead 2).">El amanecer de los zombies (House of the Dead 2).</a></h3>
+                <p class="wolf-card-meta"><span>2005</span><span>Terror</span><span>Acción</span></p>                <p class="wolf-card-summary">Un letal virus se apodera de la Universidad de Costa Verde, convirtiendo a todo bicho viviente en hambrientos zombies. Un grupo especial del ejército deberá actuar con rapidez para que la infección n…</p>                <p class="wolf-card-date" data-wolf-age><span data-wolf-age-label>Añadido</span> <time data-wolf-age-date datetime="2013-01-17T00:28:01Z">17/01/2013</time></p>            </div>
+                        <ul class="wolf-card-files" aria-label="Archivos de El amanecer de los zombies (House of the Dead 2).">
+                                                            <li class="wolf-card-file">
+                    <a class="wolf-card-format" href="/pelicula/fzhr62"><strong>DVDRip</strong></a>
+                    <span class="wolf-card-size">696,79 MB</span>                                        <button type="button" class="protected-download wolf-card-download" data-content-code="fzhr62" data-tabla="peliculas" aria-label="Descargar El amanecer de los zombies (House of the Dead 2).: DVDRip"><svg class="wolf-icon" aria-hidden="true"><use href="/assets/images/wolf-icons.svg?v=3#download"></use></svg><span>Descargar</span></button>
+                                    </li>
+                            </ul>
+                                </article>
+                <article class="wolf-card">
+            <a class="wolf-card-poster" href="/pelicula/s7np8t" tabindex="-1" aria-hidden="true">
+                    <img src="https://images.weserv.nl/?url=https%3A%2F%2Fwolftorrent.com%2Fcaratulas%2Fpeliculas%2FRmFudGFzbWFzLUxhLXBvc2VzaS1uLWRlLUJ1dHRvbi1Ib3VzZS1Xb2xmVG9ycmVudC1hMjE1NjM5MmM4NDFhZDhiLndlYnA%2FFantasmas-La-posesi-n-de-Button-House-WolfTorrent-a2156392c841ad8b.webp&amp;output=webp&amp;w=120&amp;h=165&amp;fit=inside&amp;we=1&amp;q=85" data-original="/caratulas/peliculas/RmFudGFzbWFzLUxhLXBvc2VzaS1uLWRlLUJ1dHRvbi1Ib3VzZS1Xb2xmVG9ycmVudC1hMjE1NjM5MmM4NDFhZDhiLndlYnA/Fantasmas-La-posesi-n-de-Button-House-WolfTorrent-a2156392c841ad8b.webp" width="120" height="165" alt="Fantasmas: La posesión de Button House" loading="lazy" decoding="async">
+            </a>
+            <div class="wolf-card-content">
+                <h3 class="wolf-card-title"><a class="wolf-card-main" href="/pelicula/s7np8t" aria-label="Ver ficha: Fantasmas: La posesión de Button House">Fantasmas: La posesión de Button House</a></h3>
+                <p class="wolf-card-meta"><span>2026</span><span>Fantasía</span><span>Comedia</span></p>                <p class="wolf-card-summary">Una sesión de espiritismo sale de forma inesperada y permite que Julian ocupe el cuerpo de un joven cazafantasmas, desatando un nuevo y disparatado choque entre vivos y muertos. Los excéntricos inqui…</p>                <p class="wolf-card-date" data-wolf-age><span data-wolf-age-label>Última subida</span> <time data-wolf-age-date datetime="2026-12-26T10:56:08Z">26/12/2026</time></p>            </div>
+                        <ul class="wolf-card-files" aria-label="Archivos de Fantasmas: La posesión de Button House">
+                                                            <li class="wolf-card-file">
+                    <a class="wolf-card-format" href="/pelicula/s7np8t"><strong>HDRip</strong></a>
+                    <span class="wolf-card-size">1,26 GB</span>                                        <button type="button" class="protected-download wolf-card-download" data-content-code="s7np8t" data-tabla="peliculas" aria-label="Descargar Fantasmas: La posesión de Button House: HDRip"><svg class="wolf-icon" aria-hidden="true"><use href="/assets/images/wolf-icons.svg?v=3#download"></use></svg><span>Descargar</span></button>
+                                    </li>
+                                                                <li class="wolf-card-file">
+                    <a class="wolf-card-format" href="/pelicula/s7k3zp"><strong>BluRay-1080p</strong></a>
+                    <span class="wolf-card-size">6,28 GB</span>                                        <button type="button" class="protected-download wolf-card-download" data-content-code="s7k3zp" data-tabla="peliculas" aria-label="Descargar Fantasmas: La posesión de Button House: BluRay-1080p"><svg class="wolf-icon" aria-hidden="true"><use href="/assets/images/wolf-icons.svg?v=3#download"></use></svg><span>Descargar</span></button>
+                                    </li>
+                                            </ul>
+            <details class="wolf-card-more">
+                <summary><span class="wolf-card-more-closed">Ver la versión restante</span><span class="wolf-card-more-open">Mostrar menos</span><svg class="wolf-icon" aria-hidden="true"><use href="/assets/images/wolf-icons.svg?v=3#chevron-down"></use></svg></summary>
+                <ul class="wolf-card-files-extra" aria-label="Más versiones de Fantasmas: La posesión de Button House">
+                                                <li class="wolf-card-file">
+                    <a class="wolf-card-format" href="/pelicula/s7jfsj"><strong>BluRay-720p</strong></a>
+                    <span class="wolf-card-size">2,61 GB</span>                                        <button type="button" class="protected-download wolf-card-download" data-content-code="s7jfsj" data-tabla="peliculas" aria-label="Descargar Fantasmas: La posesión de Button House: BluRay-720p"><svg class="wolf-icon" aria-hidden="true"><use href="/assets/images/wolf-icons.svg?v=3#download"></use></svg><span>Descargar</span></button>
+                                    </li>
+                            </ul>
+            </details>                    </article>
+                <article class="wolf-card">
+            <a class="wolf-card-poster" href="/pelicula/4bt5s5" tabindex="-1" aria-hidden="true">
+                    <img src="https://images.weserv.nl/?url=https%3A%2F%2Fwolftorrent.com%2Fcaratulas%2Fpeliculas%2FRmFybWhvdXNlLmpwZw%2FFarmhouse-%255BWolfTorrent%255D.jpg&amp;output=webp&amp;w=120&amp;h=165&amp;fit=inside&amp;we=1&amp;q=85" data-original="/caratulas/peliculas/RmFybWhvdXNlLmpwZw/Farmhouse-%5BWolfTorrent%5D.jpg" width="120" height="165" alt="Farmhouse [Subs. integrados]." loading="lazy" decoding="async">
+            </a>
+            <div class="wolf-card-content">
+                <h3 class="wolf-card-title"><a class="wolf-card-main" href="/pelicula/4bt5s5" aria-label="Ver ficha: Farmhouse [Subs. integrados].">Farmhouse [Subs. integrados].</a></h3>
+                <p class="wolf-card-meta"><span>2008</span><span>Terror</span></p>                <p class="wolf-card-summary">Una joven pareja deja atrás su ajetreada vida y se dirige a comenzar una nueva vida, en unos viñedos situados en medio de ninguna parte. En aquel apartado lugar, deberán enfrentarse a los secretos qu…</p>                <p class="wolf-card-date" data-wolf-age><span data-wolf-age-label>Añadido</span> <time data-wolf-age-date datetime="2009-01-28T12:26:35Z">28/01/2009</time></p>            </div>
+                        <ul class="wolf-card-files" aria-label="Archivos de Farmhouse [Subs. integrados].">
+                                                            <li class="wolf-card-file">
+                    <a class="wolf-card-format" href="/pelicula/4bt5s5"><strong>DVDRip</strong></a>
+                    <span class="wolf-card-size">676,37 MB</span>                                        <button type="button" class="protected-download wolf-card-download" data-content-code="4bt5s5" data-tabla="peliculas" aria-label="Descargar Farmhouse [Subs. integrados].: DVDRip"><svg class="wolf-icon" aria-hidden="true"><use href="/assets/images/wolf-icons.svg?v=3#download"></use></svg><span>Descargar</span></button>
+                                    </li>
+                            </ul>
+                                </article>
+                <article class="wolf-card">
+            <a class="wolf-card-poster" href="/pelicula/v579xg" tabindex="-1" aria-hidden="true">
+                    <img src="https://images.weserv.nl/?url=https%3A%2F%2Fwolftorrent.com%2Fcaratulas%2Fpeliculas%2FRnJvbSBhIEhvdXNlIG9uIFdpbGxvdyBTdHJlZXQuanBn%2FFrom%2520a%2520House%2520on%2520Willow%2520Street-%255BWolfTorrent%255D.jpg&amp;output=webp&amp;w=120&amp;h=165&amp;fit=inside&amp;we=1&amp;q=85" data-original="/caratulas/peliculas/RnJvbSBhIEhvdXNlIG9uIFdpbGxvdyBTdHJlZXQuanBn/From%20a%20House%20on%20Willow%20Street-%5BWolfTorrent%5D.jpg" width="120" height="165" alt="From a House on Willow Street [Subs. integrados]." loading="lazy" decoding="async">
+            </a>
+            <div class="wolf-card-content">
+                <h3 class="wolf-card-title"><a class="wolf-card-main" href="/pelicula/v579xg" aria-label="Ver ficha: From a House on Willow Street [Subs. integrados].">From a House on Willow Street [Subs. integrados].</a></h3>
+                <p class="wolf-card-meta"><span>2016</span><span>Terror</span></p>                <p class="wolf-card-summary">Hazel enrola a un grupo de maleantes en un plan infalible para hacerse ricos de la noche a la mañana. Lo único que deben hacer es secuestrar a la hija de un millonario y esperar cómodamente el rescat…</p>                <p class="wolf-card-date" data-wolf-age><span data-wolf-age-label>Añadido</span> <time data-wolf-age-date datetime="2017-03-26T14:22:55Z">26/03/2017</time></p>            </div>
+                        <ul class="wolf-card-files" aria-label="Archivos de From a House on Willow Street [Subs. integrados].">
+                                                            <li class="wolf-card-file">
+                    <a class="wolf-card-format" href="/pelicula/v579xg"><strong>HDRip</strong></a>
+                    <span class="wolf-card-size">1,37 GB</span>                                        <button type="button" class="protected-download wolf-card-download" data-content-code="v579xg" data-tabla="peliculas" aria-label="Descargar From a House on Willow Street [Subs. integrados].: HDRip"><svg class="wolf-icon" aria-hidden="true"><use href="/assets/images/wolf-icons.svg?v=3#download"></use></svg><span>Descargar</span></button>
+                                    </li>
+                            </ul>
+                                </article>
+                <article class="wolf-card">
+            <a class="wolf-card-poster" href="/pelicula/f4cgtd" tabindex="-1" aria-hidden="true">
+                    <img src="https://images.weserv.nl/?url=https%3A%2F%2Fwolftorrent.com%2Fcaratulas%2Fpeliculas%2FZnVuaG91c2UtMzIwMDAwMTUyLW1tZWQuanBn%2Ffunhouse-320000152-mmed-%255BWolfTorrent%255D.jpg&amp;output=webp&amp;w=120&amp;h=165&amp;fit=inside&amp;we=1&amp;q=85" data-original="/caratulas/peliculas/ZnVuaG91c2UtMzIwMDAwMTUyLW1tZWQuanBn/funhouse-320000152-mmed-%5BWolfTorrent%5D.jpg" width="120" height="165" alt="Funhouse" loading="lazy" decoding="async">
+            </a>
+            <div class="wolf-card-content">
+                <h3 class="wolf-card-title"><a class="wolf-card-main" href="/pelicula/f4cgtd" aria-label="Ver ficha: Funhouse">Funhouse</a></h3>
+                <p class="wolf-card-meta"><span>2019</span><span>Terror</span></p>                <p class="wolf-card-summary">Cuando 8 celebridades de todo el mundo son invitadas a competir en un reality show en línea, pronto se dan cuenta de que están jugando por sus propias vidas, ya que los votados sufren consecuencias t…</p>                <p class="wolf-card-date" data-wolf-age><span data-wolf-age-label>Añadido</span> <time data-wolf-age-date datetime="2022-10-19T07:12:49Z">19/10/2022</time></p>            </div>
+                        <ul class="wolf-card-files" aria-label="Archivos de Funhouse">
+                                                            <li class="wolf-card-file">
+                    <a class="wolf-card-format" href="/pelicula/f4cgtd"><strong>DVDRip</strong></a>
+                    <span class="wolf-card-size">1,59 GB</span>                                        <button type="button" class="protected-download wolf-card-download" data-content-code="f4cgtd" data-tabla="peliculas" aria-label="Descargar Funhouse: DVDRip"><svg class="wolf-icon" aria-hidden="true"><use href="/assets/images/wolf-icons.svg?v=3#download"></use></svg><span>Descargar</span></button>
+                                    </li>
+                            </ul>
+                                </article>
+                <article class="wolf-card">
+            <a class="wolf-card-poster" href="/pelicula/cydjzn" tabindex="-1" aria-hidden="true">
+                    <img src="https://images.weserv.nl/?url=https%3A%2F%2Fwolftorrent.com%2Fcaratulas%2Fpeliculas%2FR2hvc3QgSG91c2UuanBn%2FGhost%2520House-%255BWolfTorrent%255D.jpg&amp;output=webp&amp;w=120&amp;h=165&amp;fit=inside&amp;we=1&amp;q=85" data-original="/caratulas/peliculas/R2hvc3QgSG91c2UuanBn/Ghost%20House-%5BWolfTorrent%5D.jpg" width="120" height="165" alt="Ghost House" loading="lazy" decoding="async">
+            </a>
+            <div class="wolf-card-content">
+                <h3 class="wolf-card-title"><a class="wolf-card-main" href="/pelicula/cydjzn" aria-label="Ver ficha: Ghost House">Ghost House</a></h3>
+                <p class="wolf-card-meta"><span>1987</span><span>Terror</span></p>                <p class="wolf-card-summary">El prologo nos muestra un padre enfadado con su hija que la castiga encerrandola en el sotano, y un asesino de ultratumba que mata a este y a la madre. Unos años mas tarde, un radioaficionado recibe…</p>                <p class="wolf-card-date" data-wolf-age><span data-wolf-age-label>Añadido</span> <time data-wolf-age-date datetime="2011-08-10T23:46:13Z">10/08/2011</time></p>            </div>
+                        <ul class="wolf-card-files" aria-label="Archivos de Ghost House">
+                                                            <li class="wolf-card-file">
+                    <a class="wolf-card-format" href="/pelicula/cydjzn"><strong>DVDRip</strong></a>
+                    <span class="wolf-card-size">701,48 MB</span>                                        <button type="button" class="protected-download wolf-card-download" data-content-code="cydjzn" data-tabla="peliculas" aria-label="Descargar Ghost House: DVDRip"><svg class="wolf-icon" aria-hidden="true"><use href="/assets/images/wolf-icons.svg?v=3#download"></use></svg><span>Descargar</span></button>
+                                    </li>
+                            </ul>
+                                </article>
+                <article class="wolf-card">
+            <a class="wolf-card-poster" href="/pelicula/2ygrb" tabindex="-1" aria-hidden="true">
+                    <img src="https://images.weserv.nl/?url=https%3A%2F%2Fwolftorrent.com%2Fcaratulas%2Fpeliculas%2FZGVzY2FyZ2FyLWRlYXRoLXByb29mLWdyaW5kaG91c2UtcXVlbnRpbi10YXJhbnRpbm8tdG9ycmVudC5qcGc%2Fdescargar-death-proof-grindhouse-quentin-tarantino-torrent-%255BWolfTorrent%255D.jpg&amp;output=webp&amp;w=120&amp;h=165&amp;fit=inside&amp;we=1&amp;q=85" data-original="/caratulas/peliculas/ZGVzY2FyZ2FyLWRlYXRoLXByb29mLWdyaW5kaG91c2UtcXVlbnRpbi10YXJhbnRpbm8tdG9ycmVudC5qcGc/descargar-death-proof-grindhouse-quentin-tarantino-torrent-%5BWolfTorrent%5D.jpg" width="120" height="165" alt="Grindhouse - Death Proof" loading="lazy" decoding="async">
+            </a>
+            <div class="wolf-card-content">
+                <h3 class="wolf-card-title"><a class="wolf-card-main" href="/pelicula/2ygrb" aria-label="Ver ficha: Grindhouse - Death Proof">Grindhouse - Death Proof</a></h3>
+                <p class="wolf-card-meta"><span>2012</span><span>Terror</span><span>Suspense</span></p>                <p class="wolf-card-summary">Una de las partes de Grindhouse junto con Planet Terror de Robert Rodriguez. Stuntman Mike (Kurt Russel) es un rebelde malencarado que sólo se siente compelto cuando se encuentra tras el volante de s…</p>                <p class="wolf-card-date" data-wolf-age><span data-wolf-age-label>Añadido</span> <time data-wolf-age-date datetime="2021-03-08T12:14:45Z">08/03/2021</time></p>            </div>
+                        <ul class="wolf-card-files" aria-label="Archivos de Grindhouse - Death Proof">
+                                                            <li class="wolf-card-file">
+                    <a class="wolf-card-format" href="/pelicula/2ygrb"><strong>BDremux-1080p</strong></a>
+                    <span class="wolf-card-size">24,58 GB</span>                                        <button type="button" class="protected-download wolf-card-download" data-content-code="2ygrb" data-tabla="peliculas" aria-label="Descargar Grindhouse - Death Proof: BDremux-1080p"><svg class="wolf-icon" aria-hidden="true"><use href="/assets/images/wolf-icons.svg?v=3#download"></use></svg><span>Descargar</span></button>
+                                    </li>
+                            </ul>
+                                </article>
+                <article class="wolf-card">
+            <a class="wolf-card-poster" href="/pelicula/e56xv" tabindex="-1" aria-hidden="true">
+                    <img src="https://images.weserv.nl/?url=https%3A%2F%2Fwolftorrent.com%2Fcaratulas%2Fpeliculas%2FR3Vlc3QgSG91c2UuanBn%2FGuest%2520House-%255BWolfTorrent%255D.jpg&amp;output=webp&amp;w=120&amp;h=165&amp;fit=inside&amp;we=1&amp;q=85" data-original="/caratulas/peliculas/R3Vlc3QgSG91c2UuanBn/Guest%20House-%5BWolfTorrent%5D.jpg" width="120" height="165" alt="Guest House [Subs. integrados]." loading="lazy" decoding="async">
+            </a>
+            <div class="wolf-card-content">
+                <h3 class="wolf-card-title"><a class="wolf-card-main" href="/pelicula/e56xv" aria-label="Ver ficha: Guest House [Subs. integrados].">Guest House [Subs. integrados].</a></h3>
+                <p class="wolf-card-meta"><span>2020</span><span>Comedia</span></p>                <p class="wolf-card-summary">Una pareja ve cómo su sueño de encontrar su hogar perfecto se convierte en pesadilla cuando el anterior dueño de la misma se dedica a entrar en ella a hurtadillas. Esta situación lleva a ambas partes…</p>                <p class="wolf-card-date" data-wolf-age><span data-wolf-age-label>Añadido</span> <time data-wolf-age-date datetime="2020-09-29T01:03:28Z">29/09/2020</time></p>            </div>
+                        <ul class="wolf-card-files" aria-label="Archivos de Guest House [Subs. integrados].">
+                                                            <li class="wolf-card-file">
+                    <a class="wolf-card-format" href="/pelicula/e56xv"><strong>HDRip</strong></a>
+                    <span class="wolf-card-size">1,26 GB</span>                                        <button type="button" class="protected-download wolf-card-download" data-content-code="e56xv" data-tabla="peliculas" aria-label="Descargar Guest House [Subs. integrados].: HDRip"><svg class="wolf-icon" aria-hidden="true"><use href="/assets/images/wolf-icons.svg?v=3#download"></use></svg><span>Descargar</span></button>
+                                    </li>
+                            </ul>
+                                </article>
+                <article class="wolf-card">
+            <a class="wolf-card-poster" href="/pelicula/gu5re4" tabindex="-1" aria-hidden="true">
+                    <img src="https://images.weserv.nl/?url=https%3A%2F%2Fwolftorrent.com%2Fcaratulas%2Fpeliculas%2FaF9wX2xvdmVjcmFmdF9zX3dpdGNoX2hvdXNlLTY4NTYyOTY5NS1tbWVkLmpwZw%2Fh_p_lovecraft_s_witch_house-685629695-mmed-%255BWolfTorrent%255D.jpg&amp;output=webp&amp;w=120&amp;h=165&amp;fit=inside&amp;we=1&amp;q=85" data-original="/caratulas/peliculas/aF9wX2xvdmVjcmFmdF9zX3dpdGNoX2hvdXNlLTY4NTYyOTY5NS1tbWVkLmpwZw/h_p_lovecraft_s_witch_house-685629695-mmed-%5BWolfTorrent%5D.jpg" width="120" height="165" alt="H.P. Lovecraft&#039;s Witch House" loading="lazy" decoding="async">
+            </a>
+            <div class="wolf-card-content">
+                <h3 class="wolf-card-title"><a class="wolf-card-main" href="/pelicula/gu5re4" aria-label="Ver ficha: H.P. Lovecraft&#039;s Witch House">H.P. Lovecraft&#039;s Witch House</a></h3>
+                <p class="wolf-card-meta"><span>2021</span><span>Terror</span></p>                <p class="wolf-card-summary">Alice Gilman es una estudiante de postgrado que trata de alejarse de un pasado de pesadilla. Decidida a huir, encuentra refugio en la infame casa de Hannah; una histórica propiedad con un siniestro p…</p>                <p class="wolf-card-date" data-wolf-age><span data-wolf-age-label>Añadido</span> <time data-wolf-age-date datetime="2023-03-17T08:55:25Z">17/03/2023</time></p>            </div>
+                        <ul class="wolf-card-files" aria-label="Archivos de H.P. Lovecraft&#039;s Witch House">
+                                                            <li class="wolf-card-file">
+                    <a class="wolf-card-format" href="/pelicula/gu5re4"><strong>DVDRip</strong></a>
+                    <span class="wolf-card-size">942,51 MB</span>                                        <button type="button" class="protected-download wolf-card-download" data-content-code="gu5re4" data-tabla="peliculas" aria-label="Descargar H.P. Lovecraft&#039;s Witch House: DVDRip"><svg class="wolf-icon" aria-hidden="true"><use href="/assets/images/wolf-icons.svg?v=3#download"></use></svg><span>Descargar</span></button>
+                                    </li>
+                            </ul>
+                                </article>
+                <article class="wolf-card">
+            <a class="wolf-card-poster" href="/pelicula/6k333x" tabindex="-1" aria-hidden="true">
+                    <img src="https://images.weserv.nl/?url=https%3A%2F%2Fwolftorrent.com%2Fcaratulas%2Fpeliculas%2FSGVsbCBIb3VzZSBMTEMgSUkgVGhlIEFiYWRkb24gSG90ZWwuanBn%2FHell%2520House%2520LLC%2520II%2520The%2520Abaddon%2520Hotel-%255BWolfTorrent%255D.jpg&amp;output=webp&amp;w=120&amp;h=165&amp;fit=inside&amp;we=1&amp;q=85" data-original="/caratulas/peliculas/SGVsbCBIb3VzZSBMTEMgSUkgVGhlIEFiYWRkb24gSG90ZWwuanBn/Hell%20House%20LLC%20II%20The%20Abaddon%20Hotel-%5BWolfTorrent%5D.jpg" width="120" height="165" alt="Hell House LLC II: The Abaddon Hotel [Subs. integrados]." loading="lazy" decoding="async">
+            </a>
+            <div class="wolf-card-content">
+                <h3 class="wolf-card-title"><a class="wolf-card-main" href="/pelicula/6k333x" aria-label="Ver ficha: Hell House LLC II: The Abaddon Hotel [Subs. integrados].">Hell House LLC II: The Abaddon Hotel [Subs. integrados].</a></h3>
+                <p class="wolf-card-meta"><span>2018</span><span>Terror</span><span>Misterio</span></p>                <p class="wolf-card-summary">Han transcurrido ocho años desde la tragedia acaecida en Hell House y todavía quedan muchas preguntas por contestar con respecto a los acontecimientos que allí tuvieron lugar. Gracias a un soplo anón…</p>                <p class="wolf-card-date" data-wolf-age><span data-wolf-age-label>Añadido</span> <time data-wolf-age-date datetime="2018-10-12T22:44:13Z">12/10/2018</time></p>            </div>
+                        <ul class="wolf-card-files" aria-label="Archivos de Hell House LLC II: The Abaddon Hotel [Subs. integrados].">
+                                                            <li class="wolf-card-file">
+                    <a class="wolf-card-format" href="/pelicula/6k333x"><strong>HDRip</strong></a>
+                    <span class="wolf-card-size">3,02 GB</span>                                        <button type="button" class="protected-download wolf-card-download" data-content-code="6k333x" data-tabla="peliculas" aria-label="Descargar Hell House LLC II: The Abaddon Hotel [Subs. integrados].: HDRip"><svg class="wolf-icon" aria-hidden="true"><use href="/assets/images/wolf-icons.svg?v=3#download"></use></svg><span>Descargar</span></button>
+                                    </li>
+                            </ul>
+                                </article>
+                <article class="wolf-card">
+            <a class="wolf-card-poster" href="/pelicula/8x4pb7" tabindex="-1" aria-hidden="true">
+                    <img src="https://images.weserv.nl/?url=https%3A%2F%2Fwolftorrent.com%2Fcaratulas%2Fpeliculas%2FSG91c2UgQXJyZXN0LmpwZw%2FHouse%2520Arrest-%255BWolfTorrent%255D.jpg&amp;output=webp&amp;w=120&amp;h=165&amp;fit=inside&amp;we=1&amp;q=85" data-original="/caratulas/peliculas/SG91c2UgQXJyZXN0LmpwZw/House%20Arrest-%5BWolfTorrent%5D.jpg" width="120" height="165" alt="House Arrest." loading="lazy" decoding="async">
+            </a>
+            <div class="wolf-card-content">
+                <h3 class="wolf-card-title"><a class="wolf-card-main" href="/pelicula/8x4pb7" aria-label="Ver ficha: House Arrest.">House Arrest.</a></h3>
+                <p class="wolf-card-meta"><span>2019</span><span>Romance</span><span>Comedia</span></p>                <p class="wolf-card-summary">Un hombre harto del mundo decide encerrarse en casa, pero todo da un giro con la llegada de un paquete sospechoso y la aparición de una curiosa periodista.</p>                <p class="wolf-card-date" data-wolf-age><span data-wolf-age-label>Añadido</span> <time data-wolf-age-date datetime="2019-11-18T13:00:45Z">18/11/2019</time></p>            </div>
+                        <ul class="wolf-card-files" aria-label="Archivos de House Arrest.">
+                                                            <li class="wolf-card-file">
+                    <a class="wolf-card-format" href="/pelicula/8x4pb7"><strong>HDRip</strong></a>
+                    <span class="wolf-card-size">1,86 GB</span>                                        <button type="button" class="protected-download wolf-card-download" data-content-code="8x4pb7" data-tabla="peliculas" aria-label="Descargar House Arrest.: HDRip"><svg class="wolf-icon" aria-hidden="true"><use href="/assets/images/wolf-icons.svg?v=3#download"></use></svg><span>Descargar</span></button>
+                                    </li>
+                            </ul>
+                                </article>
+                <article class="wolf-card">
+            <a class="wolf-card-poster" href="/pelicula/9gg8cb" tabindex="-1" aria-hidden="true">
+                    <img src="https://images.weserv.nl/?url=https%3A%2F%2Fwolftorrent.com%2Fcaratulas%2Fpeliculas%2FSG91c2UgQnJva2VuLmpwZw%2FHouse%2520Broken-%255BWolfTorrent%255D.jpg&amp;output=webp&amp;w=120&amp;h=165&amp;fit=inside&amp;we=1&amp;q=85" data-original="/caratulas/peliculas/SG91c2UgQnJva2VuLmpwZw/House%20Broken-%5BWolfTorrent%5D.jpg" width="120" height="165" alt="House Broken [Subs. integrados]." loading="lazy" decoding="async">
+            </a>
+            <div class="wolf-card-content">
+                <h3 class="wolf-card-title"><a class="wolf-card-main" href="/pelicula/9gg8cb" aria-label="Ver ficha: House Broken [Subs. integrados].">House Broken [Subs. integrados].</a></h3>
+                <p class="wolf-card-meta"><span>2009</span><span>Comedia</span></p>                <p class="wolf-card-summary">DeVito interpreta a un bombero recientemente retirado, que habia soñado durante años con la jubilacion, para pegarse una vida tranquila. Pero sus planes se van al traste por culpa de su hijo, un conf…</p>                <p class="wolf-card-date" data-wolf-age><span data-wolf-age-label>Añadido</span> <time data-wolf-age-date datetime="2010-04-03T00:28:52Z">03/04/2010</time></p>            </div>
+                        <ul class="wolf-card-files" aria-label="Archivos de House Broken [Subs. integrados].">
+                                                            <li class="wolf-card-file">
+                    <a class="wolf-card-format" href="/pelicula/9gg8cb"><strong>DVDRip</strong></a>
+                    <span class="wolf-card-size">1,37 GB</span>                                        <button type="button" class="protected-download wolf-card-download" data-content-code="9gg8cb" data-tabla="peliculas" aria-label="Descargar House Broken [Subs. integrados].: DVDRip"><svg class="wolf-icon" aria-hidden="true"><use href="/assets/images/wolf-icons.svg?v=3#download"></use></svg><span>Descargar</span></button>
+                                    </li>
+                            </ul>
+                                </article>
+                <article class="wolf-card">
+            <a class="wolf-card-poster" href="/pelicula/96cq4t" tabindex="-1" aria-hidden="true">
+                    <img src="https://images.weserv.nl/?url=https%3A%2F%2Fwolftorrent.com%2Fcaratulas%2Fpeliculas%2FSG91c2UgT2YgRnVyeS5qcGc%2FHouse%2520Of%2520Fury-%255BWolfTorrent%255D.jpg&amp;output=webp&amp;w=120&amp;h=165&amp;fit=inside&amp;we=1&amp;q=85" data-original="/caratulas/peliculas/SG91c2UgT2YgRnVyeS5qcGc/House%20Of%20Fury-%5BWolfTorrent%5D.jpg" width="120" height="165" alt="House of Fury" loading="lazy" decoding="async">
+            </a>
+            <div class="wolf-card-content">
+                <h3 class="wolf-card-title"><a class="wolf-card-main" href="/pelicula/96cq4t" aria-label="Ver ficha: House of Fury">House of Fury</a></h3>
+                <p class="wolf-card-meta"><span>2005</span><span>Acción</span><span>Comedia</span></p>                <p class="wolf-card-summary">La vida de Yue Siu Bo es, aparentemente, tranquila. Viudo y padre de dos hijos, dirige una pequeña clínica quiromántica hasta que un día es misteriosamente secuestrado. Es aquí cuando Nicky y Natalie…</p>                <p class="wolf-card-date" data-wolf-age><span data-wolf-age-label>Añadido</span> <time data-wolf-age-date datetime="2010-06-28T18:25:55Z">28/06/2010</time></p>            </div>
+                        <ul class="wolf-card-files" aria-label="Archivos de House of Fury">
+                                                            <li class="wolf-card-file">
+                    <a class="wolf-card-format" href="/pelicula/96cq4t"><strong>DVDRip</strong></a>
+                    <span class="wolf-card-size">777,9 MB</span>                                        <button type="button" class="protected-download wolf-card-download" data-content-code="96cq4t" data-tabla="peliculas" aria-label="Descargar House of Fury: DVDRip"><svg class="wolf-icon" aria-hidden="true"><use href="/assets/images/wolf-icons.svg?v=3#download"></use></svg><span>Descargar</span></button>
+                                    </li>
+                            </ul>
+                                </article>
+                <article class="wolf-card">
+            <a class="wolf-card-poster" href="/pelicula/83kzjf" tabindex="-1" aria-hidden="true">
+                    <img src="https://images.weserv.nl/?url=https%3A%2F%2Fwolftorrent.com%2Fcaratulas%2Fpeliculas%2FSG91c2UgT2YgVGhlIERlYWQuanBn%2FHouse%2520Of%2520The%2520Dead-%255BWolfTorrent%255D.jpg&amp;output=webp&amp;w=120&amp;h=165&amp;fit=inside&amp;we=1&amp;q=85" data-original="/caratulas/peliculas/SG91c2UgT2YgVGhlIERlYWQuanBn/House%20Of%20The%20Dead-%5BWolfTorrent%5D.jpg" width="120" height="165" alt="House of the Dead." loading="lazy" decoding="async">
+            </a>
+            <div class="wolf-card-content">
+                <h3 class="wolf-card-title"><a class="wolf-card-main" href="/pelicula/83kzjf" aria-label="Ver ficha: House of the Dead.">House of the Dead.</a></h3>
+                <p class="wolf-card-meta"><span>2003</span><span>Terror</span><span>Acción</span></p>                <p class="wolf-card-summary">Durante las vacaciones de primavera -Spring Break- un grupo de jóvenes viaja a una isla donde asisten a una fiesta rave. La misteriosa isla es llamada &quot;de la muerte&quot; y siglos atrás, cuenta la leyenda…</p>                <p class="wolf-card-date" data-wolf-age><span data-wolf-age-label>Añadido</span> <time data-wolf-age-date datetime="2010-02-05T00:59:10Z">05/02/2010</time></p>            </div>
+                        <ul class="wolf-card-files" aria-label="Archivos de House of the Dead.">
+                                                            <li class="wolf-card-file">
+                    <a class="wolf-card-format" href="/pelicula/83kzjf"><strong>DVDRip</strong></a>
+                    <span class="wolf-card-size">698,94 MB</span>                                        <button type="button" class="protected-download wolf-card-download" data-content-code="83kzjf" data-tabla="peliculas" aria-label="Descargar House of the Dead.: DVDRip"><svg class="wolf-icon" aria-hidden="true"><use href="/assets/images/wolf-icons.svg?v=3#download"></use></svg><span>Descargar</span></button>
+                                    </li>
+                            </ul>
+                                </article>
+                <article class="wolf-card">
+            <a class="wolf-card-poster" href="/pelicula/csrj6q" tabindex="-1" aria-hidden="true">
+                    <img src="https://images.weserv.nl/?url=https%3A%2F%2Fwolftorrent.com%2Fcaratulas%2Fpeliculas%2FSG91c2Ugb2YgdGhlIFJpc2luZyBTdW4uanBn%2FHouse%2520of%2520the%2520Rising%2520Sun-%255BWolfTorrent%255D.jpg&amp;output=webp&amp;w=120&amp;h=165&amp;fit=inside&amp;we=1&amp;q=85" data-original="/caratulas/peliculas/SG91c2Ugb2YgdGhlIFJpc2luZyBTdW4uanBn/House%20of%20the%20Rising%20Sun-%5BWolfTorrent%5D.jpg" width="120" height="165" alt="House of the Rising Sun [Subs. integrados]." loading="lazy" decoding="async">
+            </a>
+            <div class="wolf-card-content">
+                <h3 class="wolf-card-title"><a class="wolf-card-main" href="/pelicula/csrj6q" aria-label="Ver ficha: House of the Rising Sun [Subs. integrados].">House of the Rising Sun [Subs. integrados].</a></h3>
+                <p class="wolf-card-meta"><span>2011</span><span>Acción</span><span>Suspense</span></p>                <p class="wolf-card-summary">Ray, un ex-policía, está empezando una nueva vida intentando alejarse de los problemas. Una noche, la discoteca para la que trabaja es asaltada y el hijo del dueño es asesinado. A medida que su pasad…</p>                <p class="wolf-card-date" data-wolf-age><span data-wolf-age-label>Añadido</span> <time data-wolf-age-date datetime="2011-07-15T02:09:23Z">15/07/2011</time></p>            </div>
+                        <ul class="wolf-card-files" aria-label="Archivos de House of the Rising Sun [Subs. integrados].">
+                                                            <li class="wolf-card-file">
+                    <a class="wolf-card-format" href="/pelicula/csrj6q"><strong>DVDRip</strong></a>
+                    <span class="wolf-card-size">699,65 MB</span>                                        <button type="button" class="protected-download wolf-card-download" data-content-code="csrj6q" data-tabla="peliculas" aria-label="Descargar House of the Rising Sun [Subs. integrados].: DVDRip"><svg class="wolf-icon" aria-hidden="true"><use href="/assets/images/wolf-icons.svg?v=3#download"></use></svg><span>Descargar</span></button>
+                                    </li>
+                            </ul>
+                                </article>
+        </div>
+        </section>
+                </div>
+        <div class="wolf-catalog-continuation" data-catalog-continuation>
+            <button type="button" class="wolf-filter-submit wolf-catalog-more" data-catalog-more hidden>Cargar más</button><noscript><p>Activa JavaScript para cargar más títulos. Puedes afinar tu búsqueda.</p></noscript>            <p class="sr-only" data-catalog-status role="status" aria-live="polite" tabindex="-1"></p>
+        </div>
+    </section>
+                    </main>
+    </div>
+    <footer class="wolf-footer">
+    <div class="wolf-shell wolf-footer-inner">
+        <div class="wolf-footer-brand">
+            <a href="/" aria-label="WolfTorrent: inicio"><img src="/assets/images/wolftorrent.svg?v=1.0" width="230" height="44" alt="WolfTorrent" loading="lazy"></a>
+            <p>WolfTorrent no aloja archivos de vídeo. Los enlaces pueden dirigir a servicios externos.</p>
+            <nav class="wolf-footer-legal" aria-label="Información legal">
+                <a href="/aviso-legal">Aviso legal</a>
+                <a href="/terminos">Términos y condiciones</a>
+                <a href="/privacidad">Privacidad</a>
+                <a href="/cookies">Cookies</a>
+            </nav>
+            <p class="wolf-footer-owner">Wolf LLC</p>
+        </div>
+    </div>
+</footer>
+        <section id="wolf-community-invitation" class="wolf-community-invitation" data-wolf-community-invitation data-status-url="/api/cuenta/estado" aria-labelledby="wolf-community-title" data-nosnippet hidden>
+        <div class="wolf-community-heading">
+            <button class="wolf-community-close" type="button" data-wolf-community-close aria-label="Cerrar aviso"><svg class="wolf-icon" aria-hidden="true" focusable="false"><use href="/assets/images/wolf-icons.svg?v=3#close"></use></svg></button>
+            <h2 id="wolf-community-title"><span data-wolf-community-anonymous-title hidden>Tu historial, a mano</span><span data-wolf-community-member-title hidden>WolfTorrent en Telegram</span></h2>
+        </div>
+        <div class="wolf-community-content">
+            <p class="wolf-community-description" data-wolf-community-member-description hidden>Sigue las novedades de WolfTorrent.</p>
+            <div class="wolf-community-account" data-wolf-community-account hidden>
+                <p class="wolf-community-description">Consulta las descargas que inicies con sesión.</p>
+                <a class="wolf-community-register" href="/cuenta#crear-cuenta" data-wolf-community-action="account">Crear cuenta gratis</a>
+            </div>
+            <a class="wolf-community-telegram" href="https://t.me/wolftorrent" target="_blank" rel="noopener noreferrer" data-wolf-community-action="telegram" aria-label="Unirme al Telegram de WolfTorrent"><svg class="wolf-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" stroke="none" d="m20.7 3.4-3 16c-.2 1.1-.8 1.3-1.7.8l-4.6-3.4-2.2 2.1c-.3.3-.5.5-1 .5l.3-4.7 8.5-7.7c.4-.3-.1-.5-.6-.2L5.9 13.4l-4.5-1.5c-1-.3-1-1 .2-1.5L19.2 3c.8-.3 1.6.2 1.5.4Z"/></svg><span>Telegram</span></a>
+        </div>
+    </section>
+    
+    <script src="/assets/dist/wolf-network.js?v=eaad8c790ca6f52b"></script>
+    <script src="/assets/dist/app.js?v=9b0e01b1ea49708e"></script>
+    <script src="/assets/dist/download.js?v=ca6e675183cd8971"></script>
+    <script src="/assets/dist/wolf-ui.js?v=b4abad75c1619f9b"></script>
+    <script src="/assets/dist/wolf-navigation.js?v=a061e421de55e479"></script>    <script src="/assets/dist/wolf-community-invitation.js?v=4b8386aa4316c84a" defer></script>    
+    <noscript>
+        <div class="noscript-warning">
+            <svg class="wolf-icon wolf-icon-glyph wolf-icon-glyph-exclamation-triangle" aria-hidden="true" focusable="false"><use href="/assets/images/wolf-icons.svg?v=3#glyph-exclamation-triangle"></use></svg>
+            <strong>JavaScript desactivado:</strong> Necesitas activar JavaScript en tu navegador para poder descargar torrents.
+        </div>
+    </noscript>
+
+<script>window.__CF$cv$params={r:'a71343841a25cfc5',t:'MTc5ODQ4OTIwNg==',u:'01a2be4f6f4177a193be39db66eb4c64',ut:'CkxNwptTDM3r1LHJyNbmNr5VEThyLyoO2Bq3lDg44tXYuCNghZDBqFTIo5C0G9GICgRpfdqBW2hjD9aRjOTZsoAVpDpldgVnbrsjYqQn6hQcXw-iSOZZF0ayuhO4zWocutEp56nR359TduS2oOLBJ6MO-QPbg32aDeA-VKBv19c2UnFBYKGuaxZRivQ7ISRnyQ',i:60};(function(){if(!document.body)return;var l=window.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/precursor/main.js?ray=a71343841a25cfc5',s=document.createElement('script');s.src=o?new URL(u,o).href:u;document.head.appendChild(s);})();</script></body>
+</html>

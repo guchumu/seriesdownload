@@ -3,9 +3,10 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import shutil
 from datetime import date
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 from pathlib import Path
 from contextlib import asynccontextmanager
 
@@ -19,6 +20,8 @@ from fastapi.templating import Jinja2Templates
 from . import applog
 from . import lab
 from . import capturas
+from .alt import service as alt_service
+from .alt import tags as alt_tags
 from . import cookies as cookies_mod
 from . import curlparse
 from . import harparse
@@ -31,7 +34,7 @@ from . import router
 from . import db, notify, plugins, scheduler, service
 from .downloader import downloader, human_size
 
-APP_VERSION = "2026-12-22.1"
+APP_VERSION = "2026-12-28.2"
 
 # Sirve para saber exactamente qué código corre en el contenedor, sin depender
 # del número de versión (que se olvida de subir).
@@ -57,6 +60,9 @@ FEATURES = [
     "exige_video",        # un fichero sin vídeo (solo audio) es error, no «descargado»
     "atres_sin_drm",      # Atresplayer: HLS sin DRM (legacy/HEVC) si el principal es FairPlay
     "cola_fases",         # fase en la cola (mezclando, codificando…) con %, ETA y hora de fin
+    "torrents_alt",       # sección Torrents y eD2k (WolfTorrent + HispaShare)
+    "alt_seguir",         # seguir títulos/series y avisar de lo nuevo
+    "alt_transmission",   # envío a Transmission por RPC + exportación .ed2k
 ]
 
 BASE = Path(__file__).resolve().parent
@@ -120,6 +126,8 @@ def render(request: Request, name: str, **ctx) -> HTMLResponse:
         "msg": request.query_params.get("msg", ""),
         "err": request.query_params.get("err", ""),
         "app_version": APP_VERSION,
+        "alt_badge": alt_service.nav_badge(),
+        "alt_daily": alt_service.wolf_daily(),
     }
     base.update(ctx)
     return templates.TemplateResponse(request, name, base)
@@ -779,7 +787,12 @@ async def settings_page(request: Request):
                                                        COOKIE_DOMAIN.get(p["key"]) or None)
                 except OSError:
                     pass
-    return render(request, "settings.html", st=st, platforms=plats)
+    return render(
+        request, "settings.html", st=st, platforms=plats,
+        alt_sources=alt_service.source_info(),
+        alt_token_set=bool(alt_service.hispa_token()),
+        alt_pass_set=bool((st.get("alt_transmission_pass") or "").strip()),
+    )
 
 
 @app.post("/settings")
@@ -1478,3 +1491,537 @@ async def episode_got(eid: int, request: Request):
     if request.headers.get("x-requested-with") == "fetch":
         return JSONResponse({"ok": True, "id": eid, "got": got})
     return RedirectResponse(nxt, status_code=303)
+
+
+# ===========================================================================
+# Torrents y eD2k: WolfTorrent + HispaShare (camino alternativo)
+# ===========================================================================
+
+def _alt_next(form, default: str = "/torrents") -> str:
+    nxt = (form.get("next") or "").strip()
+    return nxt if nxt.startswith("/torrents") else default
+
+
+def _alt_ids(form, *names: str) -> list[int]:
+    out: list[int] = []
+    for name in names:
+        for raw in form.getlist(name):
+            for part in re.split(r"[,\s]+", str(raw)):
+                part = part.strip()
+                if part.isdigit():
+                    out.append(int(part))
+    return list(dict.fromkeys(out))
+
+
+def _alt_queue_msg(res: dict, n: int) -> str:
+    client = res.get("client") or ""
+    if client == "transmission":
+        if res.get("sent"):
+            return f"{n} en la cola; {res['sent']} enviados a Transmission."
+        if res.get("errors"):
+            return f"{n} en la cola; {res['errors']} con error al enviar a Transmission."
+        return f"{n} en la cola. Transmission no admite eD2k o falta enlace: mira la Cola."
+    if client == "amule":
+        if res.get("sent"):
+            return f"{n} en la cola; {res['sent']} enviados a eMule/aMule."
+        if res.get("errors"):
+            return f"{n} en la cola; {res['errors']} con error en amulecmd."
+        return f"{n} en la cola. Revisa la Cola."
+    return f"{n} en la cola. Sin cliente configurado: copia o exporta el enlace desde Cola."
+
+
+def quality_view_payload(request: Request) -> dict:
+    return _alt_quality_view(request)
+
+
+def _alt_quality_view(request: Request) -> dict:
+    """Estado de los chips de calidad y URLs para activar/desactivar cada uno."""
+    selected = alt_tags.filter_tags_from_request(request.query_params)
+    groups = []
+    for dim, label, options in alt_tags.FILTER_GROUPS:
+        chips = []
+        for tag in options:
+            active = tag in selected.get(dim, set())
+            params = [(k, v) for k, v in request.query_params.multi_items() if k != dim]
+            if active:
+                for t in sorted(selected.get(dim, set())):
+                    if t != tag:
+                        params.append((dim, t))
+            else:
+                for t in sorted(selected.get(dim, set())):
+                    params.append((dim, t))
+                params.append((dim, tag))
+            url = request.url.path + ("?" + urlencode(params) if params else "")
+            chips.append({"tag": tag, "active": active, "url": url})
+        groups.append({"dim": dim, "label": label, "chips": chips})
+    clear_params = [
+        (k, v) for k, v in request.query_params.multi_items()
+        if k not in ("res", "fuente", "codec")
+    ]
+    clear_url = request.url.path + ("?" + urlencode(clear_params) if clear_params else "")
+    return {
+        "groups": groups,
+        "selected": selected,
+        "selected_list": [(dim, sorted(vals)) for dim, vals in selected.items()],
+        "active_count": alt_tags.selected_count(selected),
+        "clear_url": clear_url,
+    }
+
+
+@app.get("/torrents", response_class=HTMLResponse)
+async def torrents_catalog(
+    request: Request,
+    clase: str = "",
+    tipo: str = "",
+    source: str = "",
+    proto: str = "",
+    dias: str = "0",
+    q: str = "",
+    solo_nuevos: int = 0,
+    orden: str = "recientes",
+    pagina: int = 1,
+    siguiendo: int = 0,
+):
+    # Compatibilidad con enlaces antiguos de seguimiento: van al listado detallado.
+    if siguiendo:
+        return RedirectResponse(f"/torrents/novedades?siguiendo={siguiendo}&dias=0", status_code=303)
+    raw_cls = (clase or tipo or "").strip().lower()
+    active_cls = "movie" if raw_cls in (
+        "movie", "movies", "pelicula", "peliculas", "película", "películas", "m",
+    ) else "series"
+    try:
+        days = int(dias) if dias not in ("", "0") else None
+    except ValueError:
+        days = None
+    if orden not in ("recientes", "titulo", "anio"):
+        orden = "recientes"
+    proto = proto.strip().lower()
+    if proto not in ("torrent", "emule"):
+        proto = ""
+    quality_filters = alt_tags.filter_tags_from_request(request.query_params)
+    items = alt_service.list_items(
+        source=source, q=q, days=days, only_new=bool(solo_nuevos),
+        quality_filters=quality_filters, limit=1000,
+    )
+    if proto:
+        items = [it for it in items if it.get("protocol_key") == proto]
+    # Metadatos (año, carátula, sinopsis) de todas las fichas del título, aunque
+    # los filtros de calidad/fuente/protocolo dejen solo algunas versiones.
+    meta_items = alt_service.list_items(days=None, limit=1000)
+    groups = alt_service.catalog_groups(items, meta_items)
+    series_groups = [g for g in groups if g["clase"] == "series"]
+    movie_groups = [g for g in groups if g["clase"] == "movie"]
+    active = series_groups if active_cls == "series" else movie_groups
+    active = alt_service.sort_catalog_groups(active, orden)
+    page_size = 48
+    total = len(active)
+    max_page = max(1, (total + page_size - 1) // page_size)
+    pagina = min(max(1, pagina), max_page)
+    shown = active[(pagina - 1) * page_size: pagina * page_size]
+    return render(
+        request, "alt/catalogo.html",
+        groups=shown, counts={"series": len(series_groups), "movie": len(movie_groups)},
+        total=total, clase=active_cls, source=source, proto=proto,
+        dias=dias if days is not None else "0", q=q, solo_nuevos=solo_nuevos,
+        orden=orden, pagina=pagina, page_size=page_size,
+        quality=quality_view_payload(request),
+        sources=alt_service.source_info(), alt_stats=alt_service.stats(),
+        alt_next=scheduler.alt_next_run(), client_name=alt_service.client_name(),
+        token_set=bool(alt_service.hispa_token()),
+    )
+
+
+@app.get("/Torrents")
+async def torrents_capital_redirect(request: Request):
+    """La barra se llama «Torrents»; si alguien escribe /Torrents, redirigir."""
+    qs = request.url.query
+    return RedirectResponse("/torrents" + ("?" + qs if qs else ""), status_code=307)
+
+
+@app.get("/torrents/catalogo")
+async def torrents_catalog_alias(request: Request):
+    qs = request.url.query
+    return RedirectResponse("/torrents" + ("?" + qs if qs else ""), status_code=303)
+
+
+@app.get("/torrents/novedades", response_class=HTMLResponse)
+async def torrents_page(
+    request: Request,
+    source: str = "",
+    tipo: str = "",
+    dias: str = "7",
+    q: str = "",
+    siguiendo: int = 0,
+    solo_nuevos: int = 0,
+    pagina: int = 1,
+):
+    follow = None
+    if siguiendo:
+        follow = db.one("SELECT * FROM alt_follows WHERE id=?", (siguiendo,))
+        if not follow:
+            return back("/torrents", err="Seguimiento no encontrado")
+    try:
+        days = int(dias) if dias not in ("", "0") else None
+    except ValueError:
+        days = 7
+    page_size = 24
+    pagina = max(1, pagina)
+    quality_filters = alt_tags.filter_tags_from_request(request.query_params)
+    items = alt_service.list_items(
+        source=source, kind=tipo, q=q, days=days,
+        only_new=bool(solo_nuevos), follow_id=siguiendo or None,
+        quality_filters=quality_filters,
+        limit=page_size, offset=(pagina - 1) * page_size,
+    )
+    return render(
+        request, "alt/novedades.html",
+        items=items, source=source, tipo=tipo, dias=dias if days is not None else "0",
+        q=q, siguiendo=siguiendo, follow=follow, solo_nuevos=solo_nuevos,
+        pagina=pagina, page_size=page_size, quality=quality_view_payload(request),
+        sources=alt_service.source_info(), alt_stats=alt_service.stats(),
+        alt_next=scheduler.alt_next_run(), client_name=alt_service.client_name(),
+        token_set=bool(alt_service.hispa_token()),
+    )
+
+
+@app.get("/torrents/item/{item_id}", response_class=HTMLResponse)
+async def torrents_item(request: Request, item_id: int):
+    it = alt_service.get_item(item_id)
+    if not it:
+        return back("/torrents", err="Ítem no encontrado")
+    return render(
+        request, "alt/item.html", it=it,
+        sources=alt_service.source_info(), alt_stats=alt_service.stats(),
+        alt_next=scheduler.alt_next_run(), client_name=alt_service.client_name(),
+        token_set=bool(alt_service.hispa_token()),
+    )
+
+
+@app.post("/torrents/item/{item_id}/actualizar")
+async def torrents_item_refresh(item_id: int, request: Request):
+    form = await request.form()
+    nxt = _alt_next(form, f"/torrents/item/{item_id}")
+    res = await alt_service.refresh_item(item_id)
+    if not res.get("ok"):
+        return back(nxt, err=str(res.get("error") or "No se pudo actualizar la ficha.")[:300])
+    return back(nxt, msg=f"Ficha actualizada: {res.get('new_releases', 0)} releases nuevos ({res.get('releases', 0)} en total).")
+
+
+@app.get("/torrents/titulo", response_class=HTMLResponse)
+async def torrents_title(request: Request, clave: str = ""):
+    t = alt_service.title_detail(clave)
+    if not t:
+        return back("/torrents", err="Título no encontrado")
+    return render(
+        request, "alt/titulo.html", t=t,
+        sources=alt_service.source_info(), alt_stats=alt_service.stats(),
+        alt_next=scheduler.alt_next_run(), client_name=alt_service.client_name(),
+        token_set=bool(alt_service.hispa_token()),
+    )
+
+
+@app.get("/torrents/buscar", response_class=HTMLResponse)
+async def torrents_search(request: Request, q: str = "", pages: int = 1):
+    quality_filters = alt_tags.filter_tags_from_request(request.query_params)
+    data = await alt_service.search_all(q, pages=max(1, min(pages, 3)), filters=quality_filters)
+    return render(
+        request, "alt/buscar.html",
+        q=q, items=data["items"], counts=data["counts"], errors=data["errors"],
+        recientes=alt_service.recent_searches(), sources=alt_service.source_info(),
+        alt_stats=alt_service.stats(), pages=pages, alt_next=scheduler.alt_next_run(),
+        client_name=alt_service.client_name(), token_set=bool(alt_service.hispa_token()),
+        quality=quality_view_payload(request),
+    )
+
+
+@app.get("/torrents/siguiendo", response_class=HTMLResponse)
+async def torrents_follows(request: Request):
+    return render(
+        request, "alt/siguiendo.html",
+        follows=alt_service.list_follows(), sources=alt_service.source_info(),
+        alt_stats=alt_service.stats(), alt_next=scheduler.alt_next_run(),
+        client_name=alt_service.client_name(), token_set=bool(alt_service.hispa_token()),
+        quality_groups=alt_tags.FILTER_GROUPS, all_tags=alt_tags.ALL_TAGS,
+    )
+
+
+@app.get("/torrents/cola", response_class=HTMLResponse)
+async def torrents_queue(request: Request):
+    return render(
+        request, "alt/cola.html",
+        downloads=alt_service.list_downloads(),
+        alt_stats=alt_service.stats(), alt_next=scheduler.alt_next_run(),
+        client_name=alt_service.client_name(), client_label=alt_service.client_label(),
+        outbox=str(alt_service.outbox_dir()), token_set=bool(alt_service.hispa_token()),
+    )
+
+
+@app.post("/torrents/escanear")
+async def torrents_scan(request: Request):
+    form = await request.form()
+    nxt = _alt_next(form)
+    res = await alt_service.scan_all(force=True)
+    if res.get("busy"):
+        return back(nxt, err="Ya hay un escaneo en curso.")
+    total = sum(s.get("new_releases", 0) for s in res.get("sources", {}).values())
+    total += int((res.get("follows") or {}).get("hits", 0))
+    errs = [s.get("error", "") for s in res.get("sources", {}).values() if not s.get("ok")]
+    errs += [str(e) for e in (res.get("follows") or {}).get("errors", [])]
+    msg = f"Escaneo hecho: {total} novedades."
+    if res.get("notified"):
+        msg += f" {res['notified']} avisos de seguimiento."
+    if errs:
+        msg += " Avisos: " + " | ".join(errs)[:220]
+    return back(nxt, msg=msg[:450])
+
+
+@app.post("/torrents/seguir")
+async def torrents_follow(request: Request):
+    form = await request.form()
+    nxt = _alt_next(form)
+    raw_item = (form.get("item_id") or "").strip()
+    title = (form.get("title") or "").strip()
+    quality = (form.get("quality") or "").strip()
+    auto = str(form.get("auto") or "") in ("1", "on", "true")
+    fid = None
+    if raw_item.isdigit():
+        fid = alt_service.follow_from_item(int(raw_item), auto=auto, quality=quality)
+    elif title:
+        fid = alt_service.follow_manual(title, auto=auto, quality=quality)
+    if not fid:
+        return back(nxt, err="No se pudo seguir: falta el título o el ítem.")
+    if auto:
+        alt_service.follow_set_auto(fid, True)
+    if quality:
+        alt_service.follow_set_quality(fid, quality)
+    return back(nxt, msg="Siguiendo. En Siguiendo puedes activar Auto y filtrar por calidad.")
+
+
+@app.post("/torrents/seguir-grupo")
+async def torrents_follow_group(request: Request):
+    form = await request.form()
+    nxt = _alt_next(form)
+    raw_item = (form.get("item_id") or "").strip()
+    group_key = (form.get("group_key") or "").strip()
+    group_label = (form.get("group_label") or "").strip()
+    auto = str(form.get("auto") or "") in ("1", "on", "true")
+    if not raw_item.isdigit() or not group_key:
+        return back(nxt, err="No se indicó el grupo a seguir.")
+    fid = alt_service.follow_group_from_item(
+        int(raw_item), group_key, group_label, auto=auto,
+    )
+    if not fid:
+        return back(nxt, err="No se pudo seguir ese grupo.")
+    return back(
+        nxt,
+        msg=("Siguiendo ese grupo con Auto activo: sus capítulos nuevos se encolarán solos."
+             if auto else
+             "Siguiendo ese grupo. Te avisaré de sus capítulos nuevos; activa Auto en Siguiendo para encolarlos solos."),
+    )
+
+
+@app.post("/torrents/seguir/{fid}/auto")
+async def torrents_follow_auto(fid: int, request: Request):
+    form = await request.form()
+    nxt = _alt_next(form, "/torrents/siguiendo")
+    alt_service.follow_toggle(fid, "auto")
+    row = db.one("SELECT auto FROM alt_follows WHERE id=?", (fid,))
+    return back(nxt, msg="Auto activado: lo nuevo se encolará solo." if row and row["auto"]
+                else "Auto pausado: se sigue avisando, pero no se encola solo.")
+
+
+@app.post("/torrents/seguir/{fid}/activo")
+async def torrents_follow_active(fid: int, request: Request):
+    form = await request.form()
+    nxt = _alt_next(form, "/torrents/siguiendo")
+    alt_service.follow_toggle(fid, "active")
+    row = db.one("SELECT active FROM alt_follows WHERE id=?", (fid,))
+    return back(nxt, msg="Seguimiento reactivado." if row and row["active"] else "Seguimiento pausado.")
+
+
+@app.post("/torrents/seguir/{fid}/calidad")
+async def torrents_follow_quality(fid: int, request: Request):
+    form = await request.form()
+    nxt = _alt_next(form, "/torrents/siguiendo")
+    alt_service.follow_set_quality(fid, str(form.get("quality") or ""))
+    return back(nxt, msg="Calidad del seguimiento guardada.")
+
+
+@app.post("/torrents/seguir/{fid}/vistos")
+async def torrents_follow_seen(fid: int, request: Request):
+    form = await request.form()
+    nxt = _alt_next(form, "/torrents/siguiendo")
+    alt_service.follow_mark_seen(fid)
+    return back(nxt, msg="Novedades del seguimiento marcadas como vistas.")
+
+
+@app.post("/torrents/seguir/{fid}/borrar")
+async def torrents_follow_delete(fid: int, request: Request):
+    form = await request.form()
+    nxt = _alt_next(form, "/torrents/siguiendo")
+    alt_service.follow_delete(fid)
+    return back(nxt, msg="Seguimiento eliminado (los ítems siguen en la biblioteca).")
+
+
+@app.post("/torrents/bajar")
+async def torrents_download(request: Request):
+    form = await request.form()
+    nxt = _alt_next(form)
+    ids = _alt_ids(form, "release_id", "release_ids")
+    if not ids:
+        return back(nxt, err="No se indicó qué bajar.")
+    dl_ids = alt_service.enqueue_releases(ids)
+    res = await alt_service.dispatch_pending(limit=60) if alt_service.client_name() else {
+        "client": "", "sent": 0, "errors": 0,
+    }
+    return back(nxt, msg=_alt_queue_msg(res, len(dl_ids)))
+
+
+@app.post("/torrents/bajar-item")
+async def torrents_download_item(request: Request):
+    form = await request.form()
+    nxt = _alt_next(form)
+    raw = (form.get("item_id") or "").strip()
+    if not raw.isdigit():
+        return back(nxt, err="Ítem no válido.")
+    quality = (form.get("quality") or "").strip()
+    ids = alt_service.enqueue_item(int(raw), quality=quality)
+    if not ids:
+        return back(nxt, err="Ese ítem no tiene releases que se puedan encolar.")
+    res = await alt_service.dispatch_pending(limit=60) if alt_service.client_name() else {
+        "client": "", "sent": 0, "errors": 0,
+    }
+    return back(nxt, msg=_alt_queue_msg(res, len(ids)))
+
+
+@app.post("/torrents/descarga/{did}/cancelar")
+async def torrents_dl_cancel(did: int, request: Request):
+    form = await request.form()
+    nxt = _alt_next(form, "/torrents/cola")
+    alt_service.download_cancel(did)
+    return back(nxt, msg="Descarga cancelada.")
+
+
+@app.post("/torrents/descarga/{did}/reintentar")
+async def torrents_dl_retry(did: int, request: Request):
+    form = await request.form()
+    nxt = _alt_next(form, "/torrents/cola")
+    alt_service.download_retry(did)
+    res = await alt_service.dispatch_pending(limit=60) if alt_service.client_name() else {
+        "client": "", "sent": 0, "errors": 0,
+    }
+    return back(nxt, msg=_alt_queue_msg(res, 1))
+
+
+@app.post("/torrents/descarga/{did}/borrar")
+async def torrents_dl_delete(did: int, request: Request):
+    form = await request.form()
+    nxt = _alt_next(form, "/torrents/cola")
+    alt_service.download_delete(did)
+    return back(nxt, msg="Entrada de la cola eliminada.")
+
+
+@app.post("/torrents/descarga/{did}/exportar-ed2k")
+async def torrents_dl_export(did: int, request: Request):
+    form = await request.form()
+    nxt = _alt_next(form, "/torrents/cola")
+    ok, detail = alt_service.export_ed2k(did)
+    if not ok:
+        return back(nxt, err=detail)
+    return back(nxt, msg=f"Exportado a {detail}")
+
+
+@app.post("/torrents/importar-torrent")
+async def torrents_import_torrent(request: Request, file: UploadFile = File(...)):
+    data = await file.read()
+    if not data:
+        return back("/torrents/cola", err="El archivo .torrent está vacío.")
+    if len(data) > 20 * 1024 * 1024:
+        return back("/torrents/cola", err="El .torrent es demasiado grande (máx. 20 MB).")
+    try:
+        info = alt_service.import_torrent(data, file.filename or "")
+    except ValueError as exc:
+        return back("/torrents/cola", err=str(exc)[:300])
+    ids = alt_service.enqueue_releases([info["release_id"]]) if info.get("release_id") else []
+    res = await alt_service.dispatch_pending(limit=30) if alt_service.client_name() else {
+        "client": "", "sent": 0, "errors": 0,
+    }
+    msg = f"Torrent importado: «{info['title']}» ({info['files']} archivo(s)). "
+    if ids:
+        msg += _alt_queue_msg(res, len(ids))
+    else:
+        msg += "No se pudo encolar; revisa la cola."
+    return back("/torrents/cola", msg=msg[:450])
+
+
+@app.post("/torrents/exportar-ed2k")
+async def torrents_export_pending(request: Request):
+    form = await request.form()
+    nxt = _alt_next(form, "/torrents/cola")
+    n, detail = alt_service.export_downloads_ed2k()
+    if not n:
+        return back(nxt, err="No hay enlaces eD2k pendientes que exportar.")
+    return back(nxt, msg=f"{n} enlaces eD2k exportados (último: {detail}).")
+
+
+@app.post("/torrents/transmission/actualizar")
+async def torrents_tr_refresh(request: Request):
+    form = await request.form()
+    nxt = _alt_next(form, "/torrents/cola")
+    res = await alt_service.refresh_downloads()
+    if not res.get("ok"):
+        return back(nxt, err=f"Transmission: {res.get('error')}"[:300])
+    return back(nxt, msg=f"Estado actualizado: {res.get('updated', 0)} descargas.")
+
+
+@app.post("/torrents/transmission/probar")
+async def torrents_tr_test(request: Request):
+    res = await alt_service.test_transmission()
+    if res.get("ok"):
+        return back("/settings", msg=f"Transmission OK (RPC {res.get('rpc_version')}, versión {res.get('version')}).")
+    return back("/settings", err=f"Transmission: {res.get('error')}"[:300])
+
+
+@app.post("/torrents/hispashare/probar")
+async def torrents_hs_test(request: Request):
+    res = await alt_service.test_hispashare()
+    if res.get("ok"):
+        rl = res.get("rate_limit") or {}
+        extra = f" · cuota restante {rl.get('remaining')}/{rl.get('limit')}" if rl.get("remaining") is not None else ""
+        return back("/settings", msg=f"HispaShare OK{extra}.")
+    return back("/settings", err=f"HispaShare: {res.get('error')}"[:300])
+
+
+@app.post("/settings/alt")
+async def settings_alt_save(request: Request):
+    form = await request.form()
+    for key in ("alt_scan_min", "alt_scan_pages", "alt_client", "alt_transmission_url",
+                "alt_transmission_user", "alt_transmission_dir", "alt_amule_cmd",
+                "alt_export_dir"):
+        if key in form:
+            db.set_setting(key, str(form.get(key) or "").strip())
+    for key in ("alt_auto_scan", "alt_wolf_enabled", "alt_hispa_enabled", "alt_notify"):
+        db.set_setting(key, "1" if form.get(key) else "0")
+    # Secretos: no se pisan con vacío salvo que se marque «borrar».
+    if form.get("hispa_token_clear"):
+        db.set_setting("hispa_token", "")
+    elif (form.get("hispa_token") or "").strip():
+        db.set_setting("hispa_token", str(form.get("hispa_token")).strip())
+    if form.get("alt_transmission_pass_clear"):
+        db.set_setting("alt_transmission_pass", "")
+    elif form.get("alt_transmission_pass"):
+        db.set_setting("alt_transmission_pass", str(form.get("alt_transmission_pass")))
+    # Cliente y números válidos.
+    if (db.settings().get("alt_client") or "").strip().lower() not in ("", "transmission", "amule"):
+        db.set_setting("alt_client", "")
+    for key, lo, hi, default in (("alt_scan_min", 5, 720, 30), ("alt_scan_pages", 1, 5, 2)):
+        try:
+            val = int(db.settings().get(key) or default)
+        except ValueError:
+            val = default
+        db.set_setting(key, str(max(lo, min(hi, val))))
+    try:
+        scheduler.configure()
+    except Exception:  # noqa: BLE001
+        pass
+    return back("/settings", msg="Ajustes de Torrents / eD2k guardados.")

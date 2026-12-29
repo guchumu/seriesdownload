@@ -547,3 +547,34 @@ document.addEventListener("submit", async (ev) => {
     }
   })();
 })();
+
+/* Torrents: copiar enlaces eD2k / magnet al portapapeles. */
+(() => {
+  document.addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-copy]");
+    if (!btn) return;
+    const text = btn.getAttribute("data-copy") || "";
+    if (!text) return;
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand("copy"); } catch (err) { /* sin permiso */ }
+        ta.remove();
+      }
+      const old = btn.textContent;
+      btn.textContent = "Copiado";
+      btn.classList.add("btn-success");
+      setTimeout(() => { btn.textContent = old; btn.classList.remove("btn-success"); }, 1400);
+    } catch (err) {
+      btn.textContent = "No se pudo copiar";
+      setTimeout(() => { btn.textContent = "Copiar"; }, 1600);
+    }
+  });
+})();

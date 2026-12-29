@@ -4,7 +4,8 @@ Dos cosas en este repo:
 
 | Carpeta | Qué es |
 |---|---|
-| [`dashboard/`](dashboard/README.md) | **SerieDash**: panel web (Docker) para catalogar y descargar series de **Atresplayer, RTVE Play y Mitele**, con novedades de la parrilla española y cola de descargas. |
+| [`dashboard/`](dashboard/README.md) | **SerieDash**: panel web (Docker) para catalogar y descargar series de **Atresplayer, RTVE Play y Mitele**, con novedades de la parrilla española y cola de descargas. Incluye la sección **Torrents**: catálogo visual de **series y películas** por carátula/título/año, con **Torrent** (WolfTorrent) y **eMule** (HispaShare) bien diferenciados, filtros por resolución/fuente/códec, seguimiento por título o por grupo de versión/calidad y cola hacia eMule/aMule o Transmission. |
+| [`dashboard/docs/torrents.md`](dashboard/docs/torrents.md) | **Torrents y eD2k**: cómo va el camino alternativo (catálogo series/películas, Torrent vs eMule, token de HispaShare, filtros de calidad, seguimiento por título o grupo, `.torrent`, Transmission, eMule/aMule y limitaciones). |
 | [`hispania/`](hispania/README.md) | Descarga puntual de *Hispania, la leyenda*: `.bat` + lista `.tsv` con los 20 capítulos. |
 | [`cdms/`](cdms/README.md) | CDM Widevine L3 del panel (`device.wvd` o `client_id.bin` + `private_key.pem`). Material sensible: no se sube a git. |
 

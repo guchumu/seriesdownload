@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% from "alt/_tabs.html" import alt_tabs %}
+{% from "alt/_card.html" import alt_card %}
+{% from "alt/_quality.html" import quality_bar, quality_hidden %}
+{% from "alt/_proto.html" import proto_badge %}
+{% block title %}Torrents · SerieDash{% endblock %}
+{% block content %}
+{% set here = request.url.path ~ ('?' ~ request.url.query if request.url.query else '') %}
+{{ alt_tabs('novedades', alt_stats) }}
+
+<div class="alt-head">
+  <div>
+    <h1>Novedades</h1>
+    <div class="alt-sub">Subidas recientes de <span class="alt-tag proto-torrent">Torrent</span> WolfTorrent y <span class="alt-tag proto-emule">eMule</span> HispaShare. Para ver el catálogo por carátula, ve a <a href="/torrents">Catálogo</a>.</div>
+  </div>
+  <form method="get" action="/torrents/buscar" class="alt-search">
+    {{ quality_hidden(quality) }}
+    <input class="form-control form-control-sm" type="search" name="q" placeholder="Buscar en ambas webs…" minlength="2" required aria-label="Buscar en WolfTorrent y HispaShare">
+    <button class="btn btn-sm btn-primary">Buscar</button>
+  </form>
+</div>
+
+{% include "alt/_scanbar.html" %}
+
+{% if alt_daily and alt_daily.zip_url %}
+<div class="alt-dailybar">
+  <span><b>Torrents del día</b> · {{ alt_daily.date_label or alt_daily.date or '—' }}{% if alt_daily.count %} · {{ alt_daily.count }} archivos .torrent{% endif %}{% if alt_daily.zip_size %} · {{ alt_daily.zip_size }}{% endif %}{% if alt_daily.generated_at %} · generado {{ alt_daily.generated_at }}{% endif %}</span>
+  <a class="btn btn-sm btn-outline-secondary" href="{{ alt_daily.zip_url }}" target="_blank" rel="noopener" title="La web pide Turnstile para descargar el ZIP">Abrir ZIP en WolfTorrent ↗</a>
+</div>
+{% endif %}
+
+{% if alt_stats.follow_hits and not siguiendo %}
+<div class="alt-callout">
+  <b>{{ alt_stats.follow_hits }} novedad{{ '' if alt_stats.follow_hits == 1 else 'es' }} en seguimientos.</b>
+  <a href="/torrents/siguiendo">Ver y bajar</a> · <a href="/torrents/novedades?solo_nuevos=1">Ver solo nuevos</a>
+</div>
+{% endif %}
+
+{% if follow %}
+<div class="alt-callout">
+  Viendo lo que sigue <b>«{{ follow.title }}»</b> ({{ follow.base_title }}).{% if follow.auto %} Auto está <b>activo</b>: lo nuevo se encola solo.{% else %} Auto está <b>pausado</b>: solo se avisa.{% endif %}
+  <a href="/torrents/siguiendo">Gestionar seguimientos</a> · <a href="/torrents/novedades">Quitar filtro</a>
+</div>
+{% endif %}
+
+{{ quality_bar(quality) }}
+
+<form method="get" action="/torrents/novedades" class="alt-filters">
+  {% if siguiendo %}<input type="hidden" name="siguiendo" value="{{ siguiendo }}">{% endif %}
+  {{ quality_hidden(quality) }}
+  <select class="form-select form-select-sm" name="source" aria-label="Fuente">
+    <option value="">Todas las fuentes</option>
+    <option value="wolftorrent" {{ 'selected' if source == 'wolftorrent' else '' }}>WolfTorrent · Torrent</option>
+    <option value="hispashare" {{ 'selected' if source == 'hispashare' else '' }}>HispaShare · eMule</option>
+    <option value="local" {{ 'selected' if source == 'local' else '' }}>Importados · Torrent</option>
+  </select>
+  <select class="form-select form-select-sm" name="tipo" aria-label="Tipo">
+    <option value="">Todo tipo</option>
+    <option value="series" {{ 'selected' if tipo == 'series' else '' }}>Series</option>
+    <option value="movie" {{ 'selected' if tipo == 'movie' else '' }}>Películas</option>
+    <option value="documentary" {{ 'selected' if tipo == 'documentary' else '' }}>Documentales</option>
+    <option value="animation" {{ 'selected' if tipo == 'animation' else '' }}>Animación</option>
+    <option value="telenovela" {{ 'selected' if tipo == 'telenovela' else '' }}>Telenovelas</option>
+  </select>
+  <select class="form-select form-select-sm" name="dias" aria-label="Días">
+    <option value="1" {{ 'selected' if dias|string == '1' else '' }}>Últimas 24 h</option>
+    <option value="3" {{ 'selected' if dias|string == '3' else '' }}>Últimos 3 días</option>
+    <option value="7" {{ 'selected' if dias|string == '7' else '' }}>Últimos 7 días</option>
+    <option value="30" {{ 'selected' if dias|string == '30' else '' }}>Últimos 30 días</option>
+    <option value="0" {{ 'selected' if dias|string == '0' else '' }}>Todo lo guardado</option>
+  </select>
+  {% if q %}<input type="hidden" name="q" value="{{ q }}">{% endif %}
+  <label class="form-check form-check-inline mb-0">
+    <input class="form-check-input" type="checkbox" name="solo_nuevos" value="1" {{ 'checked' if solo_nuevos else '' }}>
+    <span class="form-check-label">Solo nuevos</span>
+  </label>
+  <button class="btn btn-sm btn-outline-secondary">Filtrar</button>
+  {% if source or tipo or solo_nuevos or siguiendo or dias|string != '7' %}
+    <a class="btn btn-sm btn-outline-secondary" href="/torrents/novedades">Limpiar</a>
+  {% endif %}
+  <span class="alt-hint ms-auto">{{ items|length }} resultado{{ '' if items|length == 1 else 's' }}</span>
+</form>
+
+{% if items %}
+<div class="alt-grid">
+  {% for it in items %}
+    {{ alt_card(it, here) }}
+  {% endfor %}
+</div>
+  {% if pagina > 1 or items|length == page_size %}
+  <div class="d-flex flex-wrap gap-2 align-items-center justify-content-between mt-3">
+    <div class="alt-hint">Página {{ pagina }}</div>
+    <div class="d-flex gap-1">
+      {% if pagina > 1 %}<a class="btn btn-sm btn-outline-secondary" href="{{ request.url.include_query_params(pagina=pagina - 1) }}">← Anterior</a>{% endif %}
+      {% if items|length == page_size %}<a class="btn btn-sm btn-outline-secondary" href="{{ request.url.include_query_params(pagina=pagina + 1) }}">Siguiente →</a>{% endif %}
+    </div>
+  </div>
+  {% endif %}
+{% else %}
+<div class="alt-empty">
+  <b>No hay resultados con esos filtros.</b><br>
+  Prueba a ampliar los días, quitar filtros o lanzar un escaneo.<br><br>
+  <form method="post" action="/torrents/escanear" class="d-inline">
+    <input type="hidden" name="next" value="{{ here }}">
+    <button class="btn btn-sm btn-primary">Escanear ahora</button>
+  </form>
+  <a class="btn btn-sm btn-outline-secondary" href="/torrents/buscar">Buscar en ambas webs</a>
+</div>
+{% endif %}
+
+<p class="alt-hint mt-3">
+  <b>WolfTorrent</b>: las fichas y la búsqueda son públicas; el <code>.torrent</code> se descarga en su web tras pasar Turnstile, así que «Abrir» te lleva a la ficha.
+  <b>HispaShare</b>: la API da los enlaces <code>ed2k</code> directamente; «Bajar» los deja en la cola para copiar/exportar o enviar a eMule/aMule.
+  «Seguir» avisa de lo que aparezca a partir de ahora; lo anterior se puede bajar a mano.
+</p>
+{% endblock %}

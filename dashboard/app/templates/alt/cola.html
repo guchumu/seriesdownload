@@ -1,0 +1,134 @@
+{% extends "base.html" %}
+{% from "alt/_tabs.html" import alt_tabs %}
+{% from "alt/_proto.html" import proto_badge %}
+{% block title %}Cola · Torrents{% endblock %}
+{% block content %}
+{% set here = request.url.path ~ ('?' ~ request.url.query if request.url.query else '') %}
+{{ alt_tabs('cola', alt_stats) }}
+
+<div class="alt-head">
+  <div>
+    <h1>Cola de descargas</h1>
+    <div class="alt-sub">Lo que has elegido bajar. Cliente actual: <b>{{ client_label }}</b>.</div>
+  </div>
+  <div class="d-flex flex-wrap gap-1">
+    {% if client_name == 'transmission' %}
+    <form method="post" action="/torrents/transmission/actualizar">
+      <input type="hidden" name="next" value="{{ here }}">
+      <button class="btn btn-sm btn-outline-primary">Actualizar estado</button>
+    </form>
+    {% endif %}
+    <form method="post" action="/torrents/exportar-ed2k">
+      <input type="hidden" name="next" value="{{ here }}">
+      <button class="btn btn-sm btn-outline-secondary" title="Escribe los enlaces eD2k pendientes como ficheros .ed2k">Exportar .ed2k pendientes</button>
+    </form>
+    <a class="btn btn-sm btn-outline-secondary" href="/settings#alt">Ajustes</a>
+  </div>
+</div>
+
+{% if client_name == '' %}
+<div class="alt-callout warn">
+  <b>Sin cliente configurado.</b> Los enlaces quedan pendientes y puedes copiarlos o exportarlos como <code>.ed2k</code>.
+  Para que se envíen solos, configura <b>Transmission</b> (magnet/.torrent) o <b>eMule/aMule</b> (eD2k) en <a href="/settings#alt">Ajustes → Torrents / eD2k</a>.
+</div>
+{% elif client_name == 'transmission' %}
+<div class="alt-callout">
+  <b>Transmission</b> recibe magnet y <code>.torrent</code>. Los enlaces <code>ed2k</code> de HispaShare no los entiende: para esos usa eMule/aMule o expórtalos como <code>.ed2k</code>.
+  En WolfTorrent, el botón «Abrir» de cada ficha es la vía para bajar el <code>.torrent</code> tras Turnstile; cuando lo tengas, puedes añadirlo a Transmission o dejar que se encole aquí si hay magnet.
+</div>
+{% elif client_name == 'amule' %}
+<div class="alt-callout">
+  <b>eMule/aMule</b>: los enlaces <code>ed2k</code> se envían con <code>amulecmd</code> si has puesto su ruta en Ajustes. Si falla, exporta el <code>.ed2k</code> y ábrelo con eMule/aMule.
+</div>
+{% endif %}
+
+<p class="alt-hint">Carpeta de exportación: <code>{{ outbox }}</code>. Los <code>.ed2k</code> se pueden abrir con eMule/aMule; los <code>.torrent</code> con Transmission.</p>
+
+<div class="sd-card mb-3">
+  <div class="sd-card-title">Importar un .torrent</div>
+  <form method="post" action="/torrents/importar-torrent" enctype="multipart/form-data" class="d-flex flex-wrap gap-2 align-items-center">
+    <input class="form-control form-control-sm" type="file" name="file" accept=".torrent,application/x-bittorrent" required style="max-width: 380px">
+    <button class="btn btn-sm btn-primary">Importar y encolar</button>
+    <span class="alt-hint">Si has bajado el <code>.torrent</code> desde WolfTorrent (tras Turnstile) o de otra web, súbelo aquí: se calcula su magnet y se envía a Transmission si está configurado.</span>
+  </form>
+</div>
+
+{% if downloads %}
+<div class="sd-card p-0" style="overflow-x: auto">
+  <table class="alt-table">
+    <thead>
+      <tr>
+        <th>Título</th>
+        <th>Fuente</th>
+        <th>Calidad</th>
+        <th>Tamaño</th>
+        <th>Estado</th>
+        <th>Acciones</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for d in downloads %}
+      <tr>
+        <td style="min-width: 220px">
+          <div class="t-title">{{ d.title }}</div>
+          <div class="t-sub" title="{{ d.release_name }}">{{ d.release_name }}</div>
+          <div class="t-sub">{{ d.created_fmt }}{% if d.sent_fmt %} · enviado {{ d.sent_fmt }}{% endif %}</div>
+        </td>
+        <td>{{ proto_badge(d.source) }} <span class="alt-tag site">{{ d.source_name }}</span></td>
+        <td>
+          {% if d.season is not none and d.episode is not none %}<div class="t-title" style="font-size:.78rem">{{ d.season }}x{{ '%02d'|format(d.episode) }}</div>{% endif %}
+          <div class="t-sub">{{ d.quality or '—' }}</div>
+        </td>
+        <td class="t-sub" style="white-space: nowrap">{{ d.size_human or '—' }}</td>
+        <td>
+          <span class="alt-status {{ d.status }}">● {{ d.status_label }}</span>
+          {% if d.client_label and d.client_label != 'Sin cliente' %}<div class="t-sub">{{ d.client_label }}</div>{% endif %}
+          {% if d.error %}<div class="t-sub text-danger" title="{{ d.error }}">{{ d.error[:90] }}</div>{% endif %}
+          <div class="alt-hint" style="max-width: 250px">{{ d.hint }}</div>
+        </td>
+        <td>
+          <div class="t-actions">
+            {% if d.link_type == 'ed2k' and d.link %}
+              <button type="button" class="btn btn-sm btn-outline-secondary" data-copy="{{ d.link }}">Copiar eD2k</button>
+              <form method="post" action="/torrents/descarga/{{ d.id }}/exportar-ed2k">
+                <input type="hidden" name="next" value="{{ here }}">
+                <button class="btn btn-sm btn-outline-secondary" title="Guardar como .ed2k">Exportar</button>
+              </form>
+            {% endif %}
+            {% if d.link_type in ('magnet', 'torrent') and d.link %}
+              <button type="button" class="btn btn-sm btn-outline-secondary" data-copy="{{ d.link }}">{{ 'Copiar magnet' if d.link_type == 'magnet' else 'Copiar enlace' }}</button>
+            {% endif %}
+            {% if d.page_url %}
+              <a class="btn btn-sm btn-outline-secondary" href="{{ d.page_url }}" target="_blank" rel="noopener" title="Abrir ficha en {{ d.source_name }}">Abrir ↗</a>
+            {% endif %}
+            {% if d.status in ('pending', 'error') and client_name %}
+              <form method="post" action="/torrents/descarga/{{ d.id }}/reintentar">
+                <input type="hidden" name="next" value="{{ here }}">
+                <button class="btn btn-sm btn-outline-primary" title="Volver a intentar el envío al cliente">Reintentar</button>
+              </form>
+            {% endif %}
+            {% if d.status in ('pending', 'sent', 'downloading', 'error') %}
+              <form method="post" action="/torrents/descarga/{{ d.id }}/cancelar">
+                <input type="hidden" name="next" value="{{ here }}">
+                <button class="btn btn-sm btn-outline-secondary" title="Marcar como cancelada (no borra nada de Transmission)">Cancelar</button>
+              </form>
+            {% endif %}
+            <form method="post" action="/torrents/descarga/{{ d.id }}/borrar">
+              <input type="hidden" name="next" value="{{ here }}">
+              <button class="btn btn-sm btn-outline-danger" title="Quitar de la cola">Quitar</button>
+            </form>
+          </div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="alt-empty">
+  <b>La cola está vacía.</b><br>
+  En <a href="/torrents/novedades">Novedades</a> o en el <a href="/torrents/buscar">buscador</a>, pulsa «Bajar» en un capítulo o versión.
+  {% if client_name == '' %}<br>Sin cliente configurado, los enlaces se quedan aquí para copiarlos o exportarlos.{% endif %}
+</div>
+{% endif %}
+{% endblock %}

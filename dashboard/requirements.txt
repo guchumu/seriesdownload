@@ -7,3 +7,4 @@ python-multipart==0.0.20
 yt-dlp>=2025.1.15
 pywidevine>=1.8
 playwright>=1.44
+beautifulsoup4>=4.12

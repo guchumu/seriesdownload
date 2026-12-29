@@ -1,0 +1,29 @@
+<div class="alt-scanbar">
+  {% for key in ['wolftorrent', 'hispashare'] %}
+    {% set s = sources[key] %}
+    {% set ls = s.last_scan %}
+    {% set dot = 'err' if ls and not ls.ok else ('on' if s.enabled and s.configured else 'warn') %}
+    <span>
+      <span class="dot {{ dot }}"></span><b>{{ s.name }}</b> <span class="alt-hint">({{ s.protocol }})</span>
+      {% if not s.enabled %}· desactivada
+      {% elif not s.configured %}· sin configurar
+      {% elif ls %}· {{ ls.finished_fmt or ls.started_fmt }}
+        {% if ls.error %} · <span class="text-danger" title="{{ ls.error }}">error</span>{% endif %}
+      {% else %}· pendiente de escanear{% endif %}
+    </span>
+  {% endfor %}
+  <span>Próximo: <b>{{ alt_next or '—' }}</b></span>
+  <span class="spacer"></span>
+  <form method="post" action="/torrents/escanear" class="d-inline">
+    <input type="hidden" name="next" value="{{ here }}">
+    <button class="btn btn-sm btn-primary" title="Lee novedades de ambas webs y busca capítulos nuevos de lo que sigues">Escanear ahora</button>
+  </form>
+</div>
+{% if not sources.hispashare.configured and sources.hispashare.enabled %}
+<div class="alt-callout warn">
+  <b>HispaShare sin token.</b> El token se obtiene en
+  <a href="https://www.hispashare.org/token/" target="_blank" rel="noopener">hispashare.org/token/</a>
+  con la sesión iniciada y se pega en <a href="/settings#alt">Ajustes → Torrents / eD2k</a>.
+  Mientras tanto solo se lee WolfTorrent.
+</div>
+{% endif %}

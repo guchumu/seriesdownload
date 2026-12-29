@@ -1,0 +1,14 @@
+{% macro alt_tabs(active, alt_stats) %}
+<nav class="alt-tabs" aria-label="Torrents y eD2k">
+  <a class="{{ 'active' if active == 'catalogo' else '' }}" href="/torrents">Catálogo</a>
+  <a class="{{ 'active' if active == 'novedades' else '' }}" href="/torrents/novedades">Novedades</a>
+  <a class="{{ 'active' if active == 'buscar' else '' }}" href="/torrents/buscar">Buscar</a>
+  <a class="{{ 'active' if active == 'siguiendo' else '' }}" href="/torrents/siguiendo">Siguiendo
+    {% if alt_stats.follows %}<span class="n">{{ alt_stats.follows }}</span>{% endif %}
+    {% if alt_stats.follow_hits %}<span class="n hot" title="Novedades sin ver">{{ alt_stats.follow_hits }}</span>{% endif %}
+  </a>
+  <a class="{{ 'active' if active == 'cola' else '' }}" href="/torrents/cola">Cola
+    {% if alt_stats.pending_downloads %}<span class="n warn" title="Pendientes">{{ alt_stats.pending_downloads }}</span>{% endif %}
+  </a>
+</nav>
+{% endmacro %}

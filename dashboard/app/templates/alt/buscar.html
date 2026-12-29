@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% from "alt/_tabs.html" import alt_tabs %}
+{% from "alt/_card.html" import alt_card %}
+{% from "alt/_quality.html" import quality_bar, quality_hidden %}
+{% from "alt/_proto.html" import proto_badge %}
+{% block title %}Buscar torrents · SerieDash{% endblock %}
+{% block content %}
+{% set here = request.url.path ~ ('?' ~ request.url.query if request.url.query else '') %}
+{{ alt_tabs('buscar', alt_stats) }}
+
+<div class="alt-head">
+  <div>
+    <h1>Buscar en ambas webs</h1>
+    <div class="alt-sub">Consulta a la vez WolfTorrent (torrents) y HispaShare (eD2k) para ver si está y en qué calidades.</div>
+  </div>
+</div>
+
+<form method="get" action="/torrents/buscar" class="alt-search mb-3" style="max-width: 760px">
+  {{ quality_hidden(quality) }}
+  <input class="form-control" type="search" name="q" value="{{ q }}" placeholder="Título, serie, película… (mín. 2 caracteres)" minlength="2" required autofocus aria-label="Buscar">
+  <button class="btn btn-primary">Buscar</button>
+</form>
+
+{{ quality_bar(quality) }}
+
+{% if errors %}
+<div class="alt-callout warn">
+  {% for e in errors %}<div>{{ e }}</div>{% endfor %}
+</div>
+{% endif %}
+
+{% if q %}
+  <div class="alt-scanbar">
+    <span><span class="dot {{ 'on' if counts.wolftorrent else 'warn' }}"></span><b>Torrent</b> · WolfTorrent · {{ counts.wolftorrent }} resultado{{ '' if counts.wolftorrent == 1 else 's' }}</span>
+    <span><span class="dot {{ 'on' if counts.hispashare else 'warn' }}"></span><b>eMule</b> · HispaShare · {{ counts.hispashare }} resultado{{ '' if counts.hispashare == 1 else 's' }}</span>
+    <span class="spacer"></span>
+    <a class="btn btn-sm btn-outline-secondary" href="https://wolftorrent.com/buscar/{{ q|urlencode }}" target="_blank" rel="noopener">Abrir en WolfTorrent ↗</a>
+    <a class="btn btn-sm btn-outline-secondary" href="https://www.hispashare.org/?view=advsearch&q={{ q|urlencode }}" target="_blank" rel="noopener">Abrir en HispaShare ↗</a>
+  </div>
+  {% if items %}
+  <div class="alt-grid">
+    {% for it in items %}
+      {{ alt_card(it, here) }}
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="alt-empty">
+    <b>Sin resultados para «{{ q }}».</b><br>
+    Prueba con el título original, sin año o con menos palabras. También puedes abrir la búsqueda en cada web.
+  </div>
+  {% endif %}
+{% else %}
+  <div class="alt-callout">
+    Escribe un título para buscar a la vez en <b>WolfTorrent</b> y <b>HispaShare</b>.
+    Los resultados se guardan en la biblioteca local para que puedas seguirlos o encolarlos.
+  </div>
+  {% if recientes %}
+  <div class="sd-card">
+    <div class="sd-card-title">Búsquedas recientes</div>
+    <div class="alt-recent">
+      {% for r in recientes %}
+        <a href="/torrents/buscar?q={{ r.q|urlencode }}">{{ r.q }}</a>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+{% endif %}
+{% endblock %}

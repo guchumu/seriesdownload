@@ -1,0 +1,157 @@
+{# Tarjeta de ítem (película/serie) con sus releases. `here` es la URL actual para volver. #}
+{% macro rel_row(r, here, grouped=false) %}
+<div class="alt-rel-row">
+  {% if grouped %}
+    <span class="r-code" title="{{ r.release_name }}">{{ r.code or '·' }}</span>
+    <span class="r-q" title="{{ r.release_name }}">{{ r.quality_label }}</span>
+  {% else %}
+    <span class="r-name" title="{{ r.release_name }}">{{ r.version_label or r.quality_label }}</span>
+  {% endif %}
+  <span class="r-size">{{ r.size_human }}</span>
+  <span class="r-act">
+    {% if r.queued %}
+      <a class="queued" href="/torrents/cola" title="{{ r.download.status_label if r.download else 'En cola' }}">● {{ 'Listo' if r.downloaded else (r.download.status_label if r.download else 'En cola') }}</a>
+    {% elif r.has_link %}
+      <form method="post" action="/torrents/bajar">
+        <input type="hidden" name="next" value="{{ here }}">
+        <input type="hidden" name="release_id" value="{{ r.id }}">
+        <button class="btn btn-sm btn-primary" title="{{ 'Encolar ' ~ r.release_name }}">Bajar</button>
+      </form>
+      {% if r.can_ed2k %}
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-copy="{{ r.link }}" title="Copiar enlace eD2k">Copiar</button>
+      {% endif %}
+      {% if r.page_url %}<a class="btn btn-sm btn-outline-secondary" href="{{ r.page_url }}" target="_blank" rel="noopener" title="Abrir ficha">↗</a>{% endif %}
+    {% else %}
+      {% if r.page_url %}<a class="btn btn-sm btn-primary" href="{{ r.page_url }}" target="_blank" rel="noopener" title="Abrir ficha en WolfTorrent (ahí se descarga el .torrent)">Abrir</a>{% endif %}
+      <form method="post" action="/torrents/bajar">
+        <input type="hidden" name="next" value="{{ here }}">
+        <input type="hidden" name="release_id" value="{{ r.id }}">
+        <button class="btn btn-sm btn-outline-secondary" title="Encolar como recordatorio (sin enlace directo)">Encolar</button>
+      </form>
+    {% endif %}
+  </span>
+</div>
+{% endmacro %}
+
+{% macro group_follow(g, it, here) %}
+  {% if g.follow %}
+    <a class="alt-tag ok" href="/torrents/novedades?siguiendo={{ g.follow.id }}&dias=0" title="Siguiendo este grupo de versión/calidad">Siguiendo grupo{% if g.follow.auto %} · auto{% endif %}</a>
+    <form method="post" action="/torrents/seguir/{{ g.follow.id }}/borrar" class="d-inline">
+      <input type="hidden" name="next" value="{{ here }}">
+      <button class="btn btn-sm btn-outline-secondary" onclick="event.stopPropagation()" title="Dejar de seguir este grupo">Dejar grupo</button>
+    </form>
+  {% else %}
+    <form method="post" action="/torrents/seguir-grupo" class="d-inline">
+      <input type="hidden" name="next" value="{{ here }}">
+      <input type="hidden" name="item_id" value="{{ it.id }}">
+      <input type="hidden" name="group_key" value="{{ g.key }}">
+      <input type="hidden" name="group_label" value="{{ g.label }}">
+      <button class="btn btn-sm btn-outline-primary" name="auto" value="0" onclick="event.stopPropagation()" title="Avisar de capítulos nuevos de este grupo de versión/calidad">Seguir grupo</button>
+      <button class="btn btn-sm btn-outline-primary" name="auto" value="1" onclick="event.stopPropagation()" title="Seguir este grupo y auto-descargar sus capítulos nuevos">+ Auto</button>
+    </form>
+  {% endif %}
+{% endmacro %}
+
+{% macro alt_card(it, here, compact=true) %}
+{% set ngroups = 2 if compact else (it.groups|length) %}
+{% set nrows = 6 if compact else 9999 %}
+{% set more = compact and ((it.groups|length > 2) or (it.releases|length > 6)) %}
+<article class="alt-card {{ 'is-followed' if it.is_followed else '' }}">
+  <div class="alt-card-head">
+    <div class="alt-poster-box" aria-hidden="true">
+      {% if it.poster %}<img class="alt-poster" src="{{ it.poster }}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">{% endif %}
+      <span class="alt-initials">{{ (it.title or '?')[:2]|upper }}</span>
+    </div>
+    <div class="alt-card-body">
+      <div class="alt-tags">
+        <span class="alt-tag proto-{{ 'torrent' if it.source in ('wolftorrent', 'local') else 'emule' }}" title="{{ 'Torrent (WolfTorrent)' if it.source in ('wolftorrent', 'local') else 'eD2k (HispaShare / eMule)' }}">{{ 'Torrent' if it.source in ('wolftorrent', 'local') else 'eMule' }}</span>
+        <span class="alt-tag site">{{ it.source_name }}</span>
+        <span class="alt-tag">{{ it.kind_name }}</span>
+        {% if it.is_recent %}<span class="alt-tag new">Nuevo</span>{% endif %}
+        {% if it.is_followed %}<span class="alt-tag ok">Siguiendo{% if it.follow.auto %} · auto{% endif %}</span>{% endif %}
+        {% if it.new_hits %}<span class="alt-tag new">{{ it.new_hits }} sin ver</span>{% endif %}
+      </div>
+      <div class="alt-title">
+        {% if it.url %}<a href="{{ it.url }}" target="_blank" rel="noopener" title="Abrir ficha en {{ it.source_name }}">{{ it.title }}</a>{% else %}{{ it.title }}{% endif %}
+      </div>
+      <div class="alt-meta">
+        {% if it.year %}<span>{{ it.year }}</span>{% endif %}
+        {% for g in it.genres[:3] %}<span>{{ g }}</span>{% endfor %}
+        {% if it.added_fmt %}<span>Añadido {{ it.added_fmt }}</span>{% endif %}
+        <span>{{ it.releases|length }} release{{ '' if it.releases|length == 1 else 's' }}</span>
+      </div>
+      {% if it.synopsis %}<div class="alt-synopsis">{{ it.synopsis }}</div>{% endif %}
+    </div>
+  </div>
+
+  <div class="alt-card-foot">
+    {% if it.url %}<a class="btn btn-sm btn-outline-secondary" href="{{ it.url }}" target="_blank" rel="noopener">Abrir ficha ↗</a>{% endif %}
+    <a class="btn btn-sm btn-outline-secondary" href="/torrents/item/{{ it.id }}">Ver releases</a>
+    {% if it.is_followed %}
+      <form method="post" action="/torrents/seguir/{{ it.follow.id }}/borrar">
+        <input type="hidden" name="next" value="{{ here }}">
+        <button class="btn btn-sm btn-outline-secondary" title="Dejar de seguir este título">Dejar de seguir</button>
+      </form>
+    {% else %}
+      <form method="post" action="/torrents/seguir">
+        <input type="hidden" name="item_id" value="{{ it.id }}">
+        <input type="hidden" name="next" value="{{ here }}">
+        <button class="btn btn-sm btn-outline-primary" title="Avisar de nuevos capítulos/versiones; activa Auto en Siguiendo si quieres encolarlos solos">Seguir</button>
+      </form>
+    {% endif %}
+    <span class="spacer"></span>
+    {% if it.source == 'wolftorrent' and not it.has_link %}
+      <span class="alt-hint" title="WolfTorrent exige Turnstile para el .torrent">Abre la ficha para el .torrent</span>
+    {% endif %}
+  </div>
+
+  {% if it.releases %}
+  <div class="alt-releases">
+    {% if it.groups %}
+      {% for g in it.groups[:ngroups] %}
+      <details class="alt-group" {{ 'open' if loop.first else '' }}>
+        <summary>
+          <span class="g-label">{{ g.label }}</span>
+          <span class="g-count">· {{ g.count }} {{ 'archivo' if g.count == 1 else 'archivos' }}</span>
+          {{ group_follow(g, it, here) }}
+          <form method="post" action="/torrents/bajar" class="d-inline g-bulk">
+            <input type="hidden" name="next" value="{{ here }}">
+            <input type="hidden" name="release_ids" value="{{ g.bajar_ids }}">
+            <button class="btn btn-sm {{ 'btn-primary' if g.has_link else 'btn-outline-secondary' }}"
+                    onclick="event.stopPropagation()"
+                    title="{{ 'Encolar todos los archivos de esta versión' if g.has_link else 'Encolar recordatorios; abre cada ficha para el .torrent' }}">
+              {{ 'Bajar versión' if g.has_link else 'Encolar' }} ({{ g.count }})
+            </button>
+          </form>
+        </summary>
+        <div class="alt-group-body">
+          {% for r in g.releases[:nrows] %}
+            {{ rel_row(r, here, grouped=true) }}
+          {% endfor %}
+          {% if g.releases|length > nrows %}
+            <div class="alt-hint px-2 py-1">… y {{ g.releases|length - nrows }} más en <a href="/torrents/item/{{ it.id }}">la ficha del ítem</a>.</div>
+          {% endif %}
+        </div>
+      </details>
+      {% endfor %}
+      {% if more %}
+        <div class="mt-1 px-1">
+          <a class="btn btn-sm btn-outline-primary" href="/torrents/item/{{ it.id }}">Ver todos los releases ({{ it.releases|length }}) →</a>
+        </div>
+      {% endif %}
+    {% else %}
+      <div class="alt-group-body">
+        {% for r in it.releases[:nrows] %}
+          {{ rel_row(r, here, grouped=false) }}
+        {% endfor %}
+        {% if more %}
+          <div class="mt-1 px-1"><a class="btn btn-sm btn-outline-primary" href="/torrents/item/{{ it.id }}">Ver todos los releases ({{ it.releases|length }}) →</a></div>
+        {% endif %}
+      </div>
+    {% endif %}
+  </div>
+  {% else %}
+  <div class="alt-releases"><div class="alt-hint px-2 py-1">Sin releases detectados en la ficha.</div></div>
+  {% endif %}
+</article>
+{% endmacro %}

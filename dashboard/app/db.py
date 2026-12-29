@@ -80,6 +80,21 @@ DEFAULT_SETTINGS = {
     "telegram_chat": "",
     # Carpeta (p.ej. montaje SMB/NFS) a la que mover tras descargar. Vacío = no mover.
     "export_dir": "",
+    # --- Camino alternativo (WolfTorrent + HispaShare) ---
+    "hispa_token": "",                 # token de https://www.hispashare.org/token/
+    "alt_auto_scan": "1",              # escaneo periódico de novedades y seguimientos
+    "alt_scan_min": "30",              # cada cuántos minutos
+    "alt_scan_pages": "2",             # páginas de /titles por pasada de HispaShare
+    "alt_client": "",                  # '' | transmission | amule
+    "alt_transmission_url": "http://127.0.0.1:9091",
+    "alt_transmission_user": "",
+    "alt_transmission_pass": "",
+    "alt_transmission_dir": "",        # carpeta de descarga en Transmission (vacío = la suya)
+    "alt_amule_cmd": "",               # ruta a amulecmd (opcional, para eMule/aMule)
+    "alt_export_dir": "",              # vacío = data/alt/outbox
+    "alt_wolf_enabled": "1",
+    "alt_hispa_enabled": "1",
+    "alt_notify": "1",                 # avisar por Telegram de lo nuevo seguido
 }
 
 # Foco del panel: televisión en abierto española (descarga sin DRM).
@@ -125,6 +140,18 @@ def init() -> None:
         if "phase" not in job_cols:
             c.execute("ALTER TABLE jobs ADD COLUMN phase TEXT")
         c.execute("CREATE INDEX IF NOT EXISTS idx_jobs_status_pos ON jobs(status, position)")
+        # Camino alternativo: columnas de grupo en seguimientos (bases ya creadas).
+        alt_cols = {r["name"] for r in c.execute("PRAGMA table_info(alt_follows)")}
+        if alt_cols:
+            for col, ddl in (
+                ("scope", "TEXT NOT NULL DEFAULT 'title'"),
+                ("base_key", "TEXT NOT NULL DEFAULT ''"),
+                ("group_key", "TEXT NOT NULL DEFAULT ''"),
+                ("group_label", "TEXT NOT NULL DEFAULT ''"),
+            ):
+                if col not in alt_cols:
+                    c.execute(f"ALTER TABLE alt_follows ADD COLUMN {col} {ddl}")
+            c.execute("UPDATE alt_follows SET base_key=title_key WHERE base_key='' OR base_key IS NULL")
         for key, name, plugin, kind in PLATFORMS:
             activo = 1 if key in FOCO_KEYS else 0
             c.execute(

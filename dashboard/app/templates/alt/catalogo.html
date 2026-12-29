@@ -1,0 +1,141 @@
+{% extends "base.html" %}
+{% from "alt/_tabs.html" import alt_tabs %}
+{% from "alt/_quality.html" import quality_bar, quality_hidden %}
+{% from "alt/_proto.html" import proto_names %}
+{% block title %}Catálogo · Torrents{% endblock %}
+{% block content %}
+{% set here = request.url.path ~ ('?' ~ request.url.query if request.url.query else '') %}
+{{ alt_tabs('catalogo', alt_stats) }}
+
+<div class="alt-head">
+  <div>
+    <h1>Catálogo</h1>
+    <div class="alt-sub">Series y películas por carátula, título y año. <span class="alt-tag proto-torrent">Torrent</span> = WolfTorrent; <span class="alt-tag proto-emule">eMule</span> = HispaShare (eD2k).</div>
+  </div>
+  <form method="get" action="/torrents/buscar" class="alt-search">
+    {{ quality_hidden(quality) }}
+    <input class="form-control form-control-sm" type="search" name="q" placeholder="Buscar en ambas webs…" minlength="2" required aria-label="Buscar en WolfTorrent y HispaShare">
+    <button class="btn btn-sm btn-primary">Buscar</button>
+  </form>
+</div>
+
+{% include "alt/_scanbar.html" %}
+
+<div class="alt-class-tabs" role="tablist">
+  <a class="{{ 'active' if clase == 'series' else '' }}" href="{{ request.url.include_query_params(clase='series', pagina=1) }}">
+    Series <span class="n">{{ counts.series }}</span>
+  </a>
+  <a class="{{ 'active' if clase == 'movie' else '' }}" href="{{ request.url.include_query_params(clase='movie', pagina=1) }}">
+    Películas <span class="n">{{ counts.movie }}</span>
+  </a>
+  <span class="alt-hint">Un título = una tarjeta (todas sus temporadas, calidades y fuentes juntas).</span>
+</div>
+
+{{ quality_bar(quality) }}
+
+<form method="get" action="/torrents" class="alt-filters">
+  <input type="hidden" name="clase" value="{{ clase }}">
+  {{ quality_hidden(quality) }}
+  <input class="form-control form-control-sm" type="search" name="q" value="{{ q }}" placeholder="Filtrar por título…" aria-label="Filtrar por título" style="max-width: 190px">
+  <select class="form-select form-select-sm" name="source" aria-label="Fuente">
+    <option value="">Todas las fuentes</option>
+    <option value="wolftorrent" {{ 'selected' if source == 'wolftorrent' else '' }}>WolfTorrent · Torrent</option>
+    <option value="hispashare" {{ 'selected' if source == 'hispashare' else '' }}>HispaShare · eMule</option>
+    <option value="local" {{ 'selected' if source == 'local' else '' }}>Importados · Torrent</option>
+  </select>
+  <select class="form-select form-select-sm" name="proto" aria-label="Protocolo">
+    <option value="">Torrent y eMule</option>
+    <option value="torrent" {{ 'selected' if proto == 'torrent' else '' }}>Solo Torrent</option>
+    <option value="emule" {{ 'selected' if proto == 'emule' else '' }}>Solo eMule</option>
+  </select>
+  <select class="form-select form-select-sm" name="dias" aria-label="Días">
+    <option value="1" {{ 'selected' if dias|string == '1' else '' }}>Últimas 24 h</option>
+    <option value="3" {{ 'selected' if dias|string == '3' else '' }}>Últimos 3 días</option>
+    <option value="7" {{ 'selected' if dias|string == '7' else '' }}>Últimos 7 días</option>
+    <option value="30" {{ 'selected' if dias|string == '30' else '' }}>Últimos 30 días</option>
+    <option value="0" {{ 'selected' if dias|string == '0' else '' }}>Todo lo guardado</option>
+  </select>
+  <select class="form-select form-select-sm" name="orden" aria-label="Orden">
+    <option value="recientes" {{ 'selected' if orden == 'recientes' else '' }}>Más recientes</option>
+    <option value="titulo" {{ 'selected' if orden == 'titulo' else '' }}>Título A-Z</option>
+    <option value="anio" {{ 'selected' if orden == 'anio' else '' }}>Año (nuevo → viejo)</option>
+  </select>
+  <label class="form-check form-check-inline mb-0">
+    <input class="form-check-input" type="checkbox" name="solo_nuevos" value="1" {{ 'checked' if solo_nuevos else '' }}>
+    <span class="form-check-label">Solo nuevos</span>
+  </label>
+  <button class="btn btn-sm btn-outline-secondary">Filtrar</button>
+  <a class="btn btn-sm btn-outline-secondary" href="/torrents?clase={{ clase }}">Limpiar</a>
+  <span class="alt-hint ms-auto">{{ total }} título{{ '' if total == 1 else 's' }}</span>
+</form>
+
+{% if groups %}
+<div class="alt-cat-grid">
+  {% for g in groups %}
+  <article class="alt-cat-card">
+    <a class="alt-cat-poster" href="/torrents/titulo?clave={{ g.key|urlencode }}" aria-label="Ver {{ g.title }}">
+      {% if g.poster %}<img src="{{ g.poster }}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">{% endif %}
+      <span class="alt-initials">{{ (g.title or '?')[:2]|upper }}</span>
+      <span class="alt-cat-flags">
+        {{ proto_names(g.protocols) }}
+        {% if g.is_recent %}<span class="alt-tag new">Nuevo</span>{% endif %}
+      </span>
+      {% if g.new_hits %}<span class="alt-cat-hits">{{ g.new_hits }} nuevo{{ '' if g.new_hits == 1 else 's' }} sin ver</span>{% endif %}
+    </a>
+    <div class="alt-cat-body">
+      <div class="alt-cat-title">
+        <a href="/torrents/titulo?clave={{ g.key|urlencode }}" title="{{ g.title }}">{{ g.title }}</a>
+      </div>
+      <div class="alt-cat-meta">
+        <span class="alt-cat-year">{{ g.year or '—' }}</span>
+        <span>{{ 'Serie' if g.clase == 'series' else 'Película' }}</span>
+        {% if g.clase == 'series' %}
+          <span>{{ g.episodes_count }} cap. · {{ g.groups_count }} versión{{ '' if g.groups_count == 1 else 'es' }}</span>
+        {% else %}
+          <span>{{ g.releases_count }} versión{{ '' if g.releases_count == 1 else 'es' }}</span>
+        {% endif %}
+      </div>
+      <div class="alt-cat-sources">{{ g.sources|join(' · ') }}</div>
+      <div class="alt-cat-foot">
+        <a class="btn btn-sm btn-outline-primary" href="/torrents/titulo?clave={{ g.key|urlencode }}">Ver versiones</a>
+        {% if g.follow %}
+          <span class="alt-tag ok" title="Sigues este título">Siguiendo</span>
+        {% else %}
+          <form method="post" action="/torrents/seguir">
+            <input type="hidden" name="item_id" value="{{ g.item_id }}">
+            <input type="hidden" name="next" value="{{ here }}">
+            <button class="btn btn-sm btn-outline-secondary" title="Avisar de capítulos o versiones nuevas de este título">Seguir</button>
+          </form>
+        {% endif %}
+      </div>
+    </div>
+  </article>
+  {% endfor %}
+</div>
+
+{% if pagina > 1 or total > page_size %}
+<div class="d-flex flex-wrap gap-2 align-items-center justify-content-between mt-3">
+  <div class="alt-hint">Página {{ pagina }} · {{ total }} títulos</div>
+  <div class="d-flex gap-1">
+    {% if pagina > 1 %}<a class="btn btn-sm btn-outline-secondary" href="{{ request.url.include_query_params(pagina=pagina - 1) }}">← Anterior</a>{% endif %}
+    {% if total > pagina * page_size %}<a class="btn btn-sm btn-outline-secondary" href="{{ request.url.include_query_params(pagina=pagina + 1) }}">Siguiente →</a>{% endif %}
+  </div>
+</div>
+{% endif %}
+{% else %}
+<div class="alt-empty">
+  <b>No hay {{ 'series' if clase == 'series' else 'películas' }} con esos filtros.</b><br>
+  Prueba a ampliar los días, quitar calidad/protocolo o lanzar un escaneo.<br><br>
+  <form method="post" action="/torrents/escanear" class="d-inline">
+    <input type="hidden" name="next" value="{{ here }}">
+    <button class="btn btn-sm btn-primary">Escanear ahora</button>
+  </form>
+  <a class="btn btn-sm btn-outline-secondary" href="/torrents/buscar">Buscar en ambas webs</a>
+</div>
+{% endif %}
+
+<p class="alt-hint mt-3">
+  El catálogo agrupa por título: una serie con varias temporadas/calidades/fuentes es una sola tarjeta. Pulsa la carátula o «Ver versiones» para elegir capítulos, seguir un grupo concreto o bajar.
+  <b>Torrent</b> viene de WolfTorrent (o de un .torrent importado); <b>eMule</b> viene de HispaShare como enlaces eD2k.
+</p>
+{% endblock %}
