@@ -578,3 +578,94 @@ document.addEventListener("submit", async (ev) => {
     }
   });
 })();
+
+/* Torrents: cola — seleccionar varias filas y copiar sus enlaces a la vez. */
+(() => {
+  const bar = document.getElementById("qBulkBar");
+  if (!bar) return;
+  const all = document.getElementById("qSelAll");
+  const checks = () => Array.from(document.querySelectorAll(".q-check"));
+  const btnAll = document.getElementById("qCopySel");
+  const btnEd2k = document.getElementById("qCopyEd2kSel");
+  const cAll = document.getElementById("qSelCount");
+  const cEd2k = document.getElementById("qSelEd2k");
+
+  const selected = () => checks().filter((c) => c.checked);
+
+  function refresh() {
+    const sel = selected();
+    const withLink = sel.filter((c) => c.getAttribute("data-has-link") === "1");
+    const ed2k = withLink.filter((c) => c.getAttribute("data-link-type") === "ed2k");
+    cAll.textContent = String(withLink.length);
+    cEd2k.textContent = String(ed2k.length);
+    btnAll.disabled = withLink.length === 0;
+    btnEd2k.disabled = ed2k.length === 0;
+    if (all) {
+      all.checked = sel.length > 0 && sel.length === checks().length;
+      all.indeterminate = sel.length > 0 && sel.length < checks().length;
+    }
+  }
+
+  function paintRows() {
+    checks().forEach((c) => {
+      const tr = c.closest("tr");
+      if (tr) tr.classList.toggle("is-selected", c.checked);
+    });
+  }
+
+  document.addEventListener("change", (e) => {
+    if (e.target === all) {
+      checks().forEach((c) => { c.checked = all.checked; });
+    }
+    if (e.target === all || e.target.classList.contains("q-check")) {
+      paintRows();
+      refresh();
+    }
+  });
+
+  async function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return;
+    }
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand("copy"); } catch (err) { /* sin permiso */ }
+    ta.remove();
+  }
+
+  async function copyFrom(filterFn, btn, label) {
+    const links = selected()
+      .filter(filterFn)
+      .map((c) => c.getAttribute("data-link") || "")
+      .filter(Boolean);
+    if (!links.length) return;
+    const old = btn.textContent;
+    try {
+      await copyText(links.join("\n"));
+      btn.textContent = label || ("Copiados " + links.length);
+      btn.classList.add("btn-success");
+      setTimeout(() => { btn.textContent = old; btn.classList.remove("btn-success"); }, 1500);
+    } catch (err) {
+      btn.textContent = "No se pudo copiar";
+      setTimeout(() => { btn.textContent = old; }, 1600);
+    }
+  }
+
+  if (btnAll) {
+    btnAll.addEventListener("click", () =>
+      copyFrom((c) => c.getAttribute("data-has-link") === "1" && !!c.getAttribute("data-link"),
+               btnAll, null));
+  }
+  if (btnEd2k) {
+    btnEd2k.addEventListener("click", () =>
+      copyFrom((c) => c.getAttribute("data-link-type") === "ed2k" && !!c.getAttribute("data-link"),
+               btnEd2k, null));
+  }
+  paintRows();
+  refresh();
+})();

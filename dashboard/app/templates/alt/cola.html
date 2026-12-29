@@ -54,10 +54,17 @@
 </div>
 
 {% if downloads %}
+<div class="alt-bulkbar" id="qBulkBar">
+  <b>Selecciona filas</b> para copiar varios enlaces a la vez:
+  <button type="button" class="btn btn-sm btn-primary" id="qCopySel" disabled title="Copiar los enlaces (eD2k o magnet) de las filas marcadas">Copiar seleccionados (<span id="qSelCount">0</span>)</button>
+  <button type="button" class="btn btn-sm btn-outline-secondary" id="qCopyEd2kSel" disabled title="Copiar solo los eD2k de las filas marcadas, uno por línea, para pegar en eMule">Solo eD2k de seleccionados (<span id="qSelEd2k">0</span>)</button>
+  <span class="alt-hint" id="qSelHint">Un enlace por línea: pégalo en eMule (Transferencias → Director de descargas → Pegar enlaces eD2k) o en aMule.</span>
+</div>
 <div class="sd-card p-0" style="overflow-x: auto">
   <table class="alt-table">
     <thead>
       <tr>
+        <th style="width:2rem"><input type="checkbox" id="qSelAll" title="Seleccionar todos" aria-label="Seleccionar todos"></th>
         <th>Título</th>
         <th>Fuente</th>
         <th>Calidad</th>
@@ -68,7 +75,8 @@
     </thead>
     <tbody>
       {% for d in downloads %}
-      <tr>
+      <tr class="q-row" data-qid="{{ d.id }}" data-link-type="{{ d.link_type or '' }}" data-link="{{ d.link or '' }}" data-has-link="{{ '1' if d.link else '0' }}">
+        <td><input type="checkbox" class="q-check" value="{{ d.id }}" data-link-type="{{ d.link_type or '' }}" data-link="{{ d.link or '' }}" data-has-link="{{ '1' if d.link else '0' }}" aria-label="Seleccionar {{ d.title }}"></td>
         <td style="min-width: 220px">
           <div class="t-title">{{ d.title }}</div>
           <div class="t-sub" title="{{ d.release_name }}">{{ d.release_name }}</div>
@@ -89,7 +97,7 @@
         <td>
           <div class="t-actions">
             {% if d.link_type == 'ed2k' and d.link %}
-              <button type="button" class="btn btn-sm btn-outline-secondary" data-copy="{{ d.link }}">Copiar eD2k</button>
+              <button type="button" class="btn btn-sm btn-outline-secondary" data-copy="{{ d.link }}" title="Copiar el enlace eD2k para pegarlo en eMule">Copiar eD2k</button>
               <form method="post" action="/torrents/descarga/{{ d.id }}/exportar-ed2k">
                 <input type="hidden" name="next" value="{{ here }}">
                 <button class="btn btn-sm btn-outline-secondary" title="Guardar como .ed2k">Exportar</button>

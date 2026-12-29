@@ -485,6 +485,78 @@ class AltServiceTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertIsNone(service.title_detail("no existe|m"))
 
+    async def test_release_and_group_keep_all_ed2k_links(self):
+        from app.alt import models
+
+        ed2k1 = "ed2k://|file|Mi.Serie.1x01.1080p.mkv|100|AA|/"
+        ed2k2 = "ed2k://|file|Mi.Serie.1x01.1080p.srt|2|BB|/"
+        item = Item(
+            source="hispashare", external_id="hs9", kind="series",
+            title="Mi Serie (Temporada 1)", base_title="Mi Serie", url="h", year=2024,
+            releases=[Release(
+                source="hispashare", release_key="hs9r1", title="Mi Serie (Temporada 1)",
+                release_name="Mi.Serie.1x01.1080p.mkv", kind="episode", season=1, episode=1,
+                quality="1080p", size_bytes=100, added_at=models.now_iso(),
+                links=[Link(type="ed2k", url=ed2k1), Link(type="ed2k", url=ed2k2)],
+                meta={"release_info": "WEB-DL 1080p", "format": "mkv",
+                      "codec_video": "x264", "codec_audio": "AAC"},
+            ), Release(
+                source="hispashare", release_key="hs9r2", title="Mi Serie (Temporada 1)",
+                release_name="Mi.Serie.1x02.1080p.mkv", kind="episode", season=1, episode=2,
+                quality="1080p", size_bytes=100, added_at=models.now_iso(),
+                links=[Link(type="ed2k", url="ed2k://|file|Mi.Serie.1x02.1080p.mkv|101|CC|/")],
+                meta={"release_info": "WEB-DL 1080p", "format": "mkv",
+                      "codec_video": "x264", "codec_audio": "AAC"},
+            )],
+        )
+        service._upsert_items([item], models.now_iso())
+        got = service.list_items(limit=5)[0]
+        rels = {r["release_key"]: r for r in got["releases"]}
+        r1 = rels["hs9r1"]
+        self.assertEqual(r1["ed2k_count"], 2)
+        self.assertEqual(r1["ed2k_links"], [ed2k1, ed2k2])
+        self.assertEqual(r1["ed2k_text"], ed2k1 + "\n" + ed2k2)
+        self.assertTrue(r1["can_ed2k"])
+        # El grupo (misma versión/calidad) agrega todos sus eD2k.
+        g = got["groups"][0]
+        self.assertEqual(g["ed2k_count"], 3)
+        self.assertIn(ed2k1, g["ed2k_text"])
+        self.assertIn("Mi.Serie.1x02", g["ed2k_text"])
+        # La ficha agregada y su grupo conservan los enlaces.
+        t = service.title_detail(service.catalog_key(got))
+        tg = t["groups"][0]
+        self.assertEqual(tg["ed2k_count"], 3)
+        self.assertEqual(len(tg["ed2k_links"]), 3)
+
+    async def test_queue_download_carries_ed2k_link(self):
+        from app.alt import models
+
+        link = "ed2k://|file|Mi.Serie.1x01.1080p.mkv|100|AA|/"
+        item = Item(
+            source="hispashare", external_id="hs10", kind="series",
+            title="Mi Serie (Temporada 1)", base_title="Mi Serie", url="h", year=2024,
+            releases=[Release(
+                source="hispashare", release_key="hs10r1", title="Mi Serie (Temporada 1)",
+                release_name="Mi.Serie.1x01.1080p.mkv", kind="episode", season=1, episode=1,
+                quality="1080p", size_bytes=100, added_at=models.now_iso(),
+                links=[Link(type="ed2k", url=link)],
+                meta={"release_info": "WEB-DL 1080p", "format": "mkv",
+                      "codec_video": "x264", "codec_audio": "AAC"},
+            )],
+        )
+        service._upsert_items([item], models.now_iso())
+        got = service.list_items(limit=5)[0]
+        rid = got["releases"][0]["id"]
+        queued = service.queue_release(rid)
+        self.assertEqual(queued, [rid])
+        dls = service.list_downloads()
+        self.assertEqual(dls[0]["link_type"], "ed2k")
+        self.assertEqual(dls[0]["link"], link)
+        self.assertEqual(dls[0]["protocol"], "eMule")
+        # Para la cola, el "Copiar seleccionados" debe tener el enlace y tipo.
+        self.assertTrue(dls[0]["link"])
+        self.assertEqual(dls[0]["link_type"], "ed2k")
+
     async def test_refresh_item_brings_full_series(self):
         from app.alt import models
 

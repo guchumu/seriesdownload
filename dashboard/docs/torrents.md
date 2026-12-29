@@ -117,6 +117,14 @@ Ajustes relacionados (todos en **Ajustes → Torrents / eD2k**):
 - **Cola** (`/torrents/cola`): lo elegido para bajar, con estado, acciones
   (copiar eD2k/magnet, abrir ficha, exportar `.ed2k`, reintentar, cancelar,
   quitar), importación de `.torrent` y estado de Transmission.
+  - **Selección múltiple**: marca las casillas de varias filas (o la cabecera
+    para todas) y pulsa **Copiar seleccionados (N)** para copiar sus enlaces
+    (eD2k o magnet) al portapapeles, uno por línea, y pegarlos de una vez en
+    eMule (Transferencias → Director de descargas → Pegar enlaces eD2k) o en
+    Transmission. Los contadores
+    indican cuántas filas marcadas tienen enlace y cuántas son eD2k.
+  - **Solo eD2k de seleccionados (N)**: copia únicamente los enlaces eD2k de las
+    filas marcadas (ignora magnets/recordatorios sin enlace).
 
 ## Torrent o eMule: cómo se distingue
 
@@ -133,6 +141,11 @@ Cada tarjeta, ficha, grupo y fila de la cola lleva una insignia de protocolo:
   secciones separadas **Torrent** y **eMule**.
 - En **Novedades** y **Buscar** las tarjetas llevan la insignia de protocolo
   junto al nombre de la web.
+- En cada release con enlaces eD2k el botón **Copiar eD2k** copia el enlace
+  listo para pegar en eMule (o aMule). Si el release trae varios (vídeo +
+  subtítulos), el botón se llama **eD2k (N)** y copia todos, uno por línea.
+  Cada grupo/versión tiene **Copiar eD2k (N)** para todos sus archivos, y las
+  películas tienen **Copiar eD2k (N)** por sección.
 - En la **Cola** la fuente muestra protocolo + web; la pista de cada fila dice
   si el enlace es eD2k o magnet/.torrent.
 - En **Siguiendo** se muestra `Torrent · WolfTorrent`, `eMule · HispaShare` o
@@ -344,9 +357,12 @@ Los enlaces se quedan en la cola. Desde ahí puedes:
   `amulecmd -c "Add <enlace>"`. Si falla, queda en `error` con el detalle y
   puedes exportar el `.ed2k`.
 - Si tu versión de aMule no soporta `Add` por `amulecmd` (o no lo tienes
-  instalado), usa el cliente «Ninguno» y **Exportar .ed2k**; abre el fichero
-  con eMule/aMule. La integración directa con el protocolo EC de aMule queda
-  como siguiente paso.
+  instalado), usa el cliente «Ninguno» y **Copiar eD2k** (por release, por
+  versión o en bloque desde la cola) para pegar los enlaces en eMule
+  (Transferencias → Director de descargas → Pegar enlaces eD2k); también puedes
+  **Exportar .ed2k** y
+  abrir el fichero con eMule/aMule. La integración directa con el protocolo EC
+  de aMule queda como siguiente paso.
 
 ## Importar `.torrent`
 
@@ -401,8 +417,8 @@ usar Transmission con torrents bajados a mano.
   contra un servidor RPC simulado (handshake 409, `torrent-add`, `torrent-get`,
   auth, errores).
 - **eMule/aMule**: `amulecmd` no está instalado en el entorno de pruebas; la
-  ruta de exportación `.ed2k` está probada y es la vía recomendada mientras no
-  se valide `Add`.
+  ruta de exportación `.ed2k` y el copiado de enlaces están probados y son la
+  vía recomendada mientras no se valide `Add`.
 - **Sin autenticación**: como el resto de SerieDash, pensado para LAN. El token
   y la contraseña de Transmission se guardan en `data/app.db` (ignorado por
   git) y no se muestran en la UI.

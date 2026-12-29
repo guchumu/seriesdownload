@@ -538,7 +538,13 @@ def _release_view(row: dict, item: dict, downloads: dict[int, dict]) -> dict:
     )
     r["link_type"], r["link"] = _choose_link(r["links"])
     r["has_link"] = bool(r["link"])
-    r["can_ed2k"] = r["link_type"] == "ed2k" and bool(r["link"])
+    # Todos los enlaces eD2k del release (un release de HispaShare puede traer
+    # vídeo + subtítulos): para copiar/pegar en eMule uno a uno o todo el lote.
+    r["ed2k_links"] = [str(l["url"]) for l in r["links"]
+                       if l.get("type") == "ed2k" and l.get("url")]
+    r["ed2k_text"] = "\n".join(r["ed2k_links"])
+    r["ed2k_count"] = len(r["ed2k_links"])
+    r["can_ed2k"] = r["ed2k_count"] > 0
     if r.get("season") is not None and r.get("episode") is not None:
         r["code"] = f"{r['season']}x{int(r['episode']):02d}"
     elif r.get("episode") is not None:
@@ -584,6 +590,10 @@ def _group_releases(item: dict, releases: list[dict],
         g["count"] = len(g["releases"])
         g["bajar_ids"] = ",".join(str(r["id"]) for r in g["releases"])
         g["has_link"] = any(r.get("has_link") for r in g["releases"])
+        g["ed2k_links"] = [u for r in g["releases"] for u in (r.get("ed2k_links") or [])]
+        g["ed2k_text"] = "\n".join(g["ed2k_links"])
+        g["ed2k_count"] = len(g["ed2k_links"])
+        g["can_ed2k"] = g["ed2k_count"] > 0
         g["follow"] = gf.get(g["key"])
     out.sort(key=lambda g: (g["added_at"], g["count"]), reverse=True)
     return out
@@ -1492,6 +1502,15 @@ def title_detail(clave: str) -> dict | None:
         gg["count"] = len(gg["releases"])
         gg["bajar_ids"] = ",".join(str(r["id"]) for r in gg["releases"])
         gg["has_link"] = any(r.get("has_link") for r in gg["releases"])
+        seen_links: list[str] = []
+        for r in gg["releases"]:
+            for u in r.get("ed2k_links") or []:
+                if u not in seen_links:
+                    seen_links.append(u)
+        gg["ed2k_links"] = seen_links
+        gg["ed2k_text"] = "\n".join(seen_links)
+        gg["ed2k_count"] = len(seen_links)
+        gg["can_ed2k"] = bool(seen_links)
         groups.append(gg)
     groups.sort(key=lambda g: (g.get("added_at") or "", g.get("count") or 0), reverse=True)
 
@@ -1516,6 +1535,15 @@ def title_detail(clave: str) -> dict | None:
                 key=lambda r: (r.get("size_bytes") or 0, r.get("added_at") or ""), reverse=True
             )
             sec["count"] = len(sec["releases"])
+            seen_links = []
+            for r in sec["releases"]:
+                for u in r.get("ed2k_links") or []:
+                    if u not in seen_links:
+                        seen_links.append(u)
+            sec["ed2k_links"] = seen_links
+            sec["ed2k_text"] = "\n".join(seen_links)
+            sec["ed2k_count"] = len(seen_links)
+            sec["can_ed2k"] = bool(seen_links)
             sections.append(sec)
         sections.sort(key=lambda s: (0 if s["protocol"] == "Torrent" else 1))
 

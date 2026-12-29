@@ -59,15 +59,23 @@
       {{ proto_names(g.protocols) }}
       <span class="g-count">· {{ g.count }} {{ 'archivo' if g.count == 1 else 'archivos' }} · {{ g.sources|join(' · ') }}</span>
       {{ group_follow(g, g.item, here) }}
-      <form method="post" action="/torrents/bajar" class="d-inline g-bulk">
-        <input type="hidden" name="next" value="{{ here }}">
-        <input type="hidden" name="release_ids" value="{{ g.bajar_ids }}">
-        <button class="btn btn-sm {{ 'btn-primary' if g.has_link else 'btn-outline-secondary' }}"
-                onclick="event.stopPropagation()"
-                title="{{ 'Encolar todos los archivos de esta versión' if g.has_link else 'Encolar recordatorios; abre cada ficha para el .torrent' }}">
-          {{ 'Bajar versión' if g.has_link else 'Encolar' }} ({{ g.count }})
-        </button>
-      </form>
+      <span class="g-bulk">
+        {% if g.can_ed2k %}
+          <button type="button" class="btn btn-sm btn-outline-secondary g-copy"
+                  data-copy="{{ g.ed2k_text }}"
+                  onclick="event.stopPropagation()"
+                  title="Copiar los {{ g.ed2k_count }} enlaces eD2k de esta versión para pegarlos en eMule">Copiar eD2k ({{ g.ed2k_count }})</button>
+        {% endif %}
+        <form method="post" action="/torrents/bajar" class="d-inline">
+          <input type="hidden" name="next" value="{{ here }}">
+          <input type="hidden" name="release_ids" value="{{ g.bajar_ids }}">
+          <button class="btn btn-sm {{ 'btn-primary' if g.has_link else 'btn-outline-secondary' }}"
+                  onclick="event.stopPropagation()"
+                  title="{{ 'Encolar todos los archivos de esta versión' if g.has_link else 'Encolar recordatorios; abre cada ficha para el .torrent' }}">
+            {{ 'Bajar versión' if g.has_link else 'Encolar' }} ({{ g.count }})
+          </button>
+        </form>
+      </span>
     </summary>
     <div class="alt-group-body">
       {% for r in g.releases %}
@@ -82,6 +90,12 @@
     <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
       {{ proto_badge(sec.protocol) }}
       <span class="alt-hint">{{ sec.sources|join(' · ') }} · {{ sec.count }} versión{{ '' if sec.count == 1 else 'es' }}</span>
+      {% if sec.can_ed2k %}
+        <span class="spacer" style="flex:1"></span>
+        <button type="button" class="btn btn-sm btn-outline-secondary"
+                data-copy="{{ sec.ed2k_text }}"
+                title="Copiar los {{ sec.ed2k_count }} enlaces eD2k de esta película para pegarlos en eMule">Copiar eD2k ({{ sec.ed2k_count }})</button>
+      {% endif %}
     </div>
     <div class="alt-releases" style="border-top:0;background:transparent;padding:0">
       <div class="alt-group-body">

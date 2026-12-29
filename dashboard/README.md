@@ -85,8 +85,11 @@ para avisar de capítulos nuevos y prepara los enlaces para **eMule/aMule** o
    BluRay, MicroHD…) y códec (x264/x265). Varias etiquetas de la misma dimensión
    son OR; dimensiones distintas se combinan con AND. El catálogo añade filtros
    por fuente, **Torrent / eMule**, días, orden y texto.
-6. **Cola**: en `/torrents/cola` copia/exporta los `.ed2k`, importa un `.torrent`
-   o envía a Transmission si lo tienes configurado.
+6. **Cola**: en `/torrents/cola` marca varias filas y pulsa **Copiar
+   seleccionados** para copiar sus enlaces (eD2k/magnet) de una vez, o
+   **Copiar eD2k** en cualquier release/versión para pegar el enlace en eMule
+   (Transferencias → Director de descargas → Pegar enlaces eD2k). También puedes
+   exportar `.ed2k`, importar un `.torrent` o enviar a Transmission.
 
 - **WolfTorrent** exige Cloudflare Turnstile para el `.torrent`: la app te
   lleva a la ficha (*Abrir*); descárgalo allí y súbelo con *Importar un

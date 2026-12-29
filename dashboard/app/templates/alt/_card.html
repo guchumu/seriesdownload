@@ -18,7 +18,11 @@
         <button class="btn btn-sm btn-primary" title="{{ 'Encolar ' ~ r.release_name }}">Bajar</button>
       </form>
       {% if r.can_ed2k %}
-        <button type="button" class="btn btn-sm btn-outline-secondary" data-copy="{{ r.link }}" title="Copiar enlace eD2k">Copiar</button>
+        {% if r.ed2k_count == 1 %}
+          <button type="button" class="btn btn-sm btn-outline-secondary" data-copy="{{ r.ed2k_text }}" title="Copiar el enlace eD2k para pegarlo en eMule">Copiar eD2k</button>
+        {% else %}
+          <button type="button" class="btn btn-sm btn-outline-secondary" data-copy="{{ r.ed2k_text }}" title="Copiar los {{ r.ed2k_count }} enlaces eD2k (vídeo + subtítulos)">eD2k ({{ r.ed2k_count }})</button>
+        {% endif %}
       {% endif %}
       {% if r.page_url %}<a class="btn btn-sm btn-outline-secondary" href="{{ r.page_url }}" target="_blank" rel="noopener" title="Abrir ficha">↗</a>{% endif %}
     {% else %}
@@ -114,15 +118,23 @@
           <span class="g-label">{{ g.label }}</span>
           <span class="g-count">· {{ g.count }} {{ 'archivo' if g.count == 1 else 'archivos' }}</span>
           {{ group_follow(g, it, here) }}
-          <form method="post" action="/torrents/bajar" class="d-inline g-bulk">
-            <input type="hidden" name="next" value="{{ here }}">
-            <input type="hidden" name="release_ids" value="{{ g.bajar_ids }}">
-            <button class="btn btn-sm {{ 'btn-primary' if g.has_link else 'btn-outline-secondary' }}"
-                    onclick="event.stopPropagation()"
-                    title="{{ 'Encolar todos los archivos de esta versión' if g.has_link else 'Encolar recordatorios; abre cada ficha para el .torrent' }}">
-              {{ 'Bajar versión' if g.has_link else 'Encolar' }} ({{ g.count }})
-            </button>
-          </form>
+          <span class="g-bulk">
+            {% if g.can_ed2k %}
+              <button type="button" class="btn btn-sm btn-outline-secondary g-copy"
+                      data-copy="{{ g.ed2k_text }}"
+                      onclick="event.stopPropagation()"
+                      title="Copiar los {{ g.ed2k_count }} enlaces eD2k de esta versión para pegarlos en eMule">Copiar eD2k ({{ g.ed2k_count }})</button>
+            {% endif %}
+            <form method="post" action="/torrents/bajar" class="d-inline">
+              <input type="hidden" name="next" value="{{ here }}">
+              <input type="hidden" name="release_ids" value="{{ g.bajar_ids }}">
+              <button class="btn btn-sm {{ 'btn-primary' if g.has_link else 'btn-outline-secondary' }}"
+                      onclick="event.stopPropagation()"
+                      title="{{ 'Encolar todos los archivos de esta versión' if g.has_link else 'Encolar recordatorios; abre cada ficha para el .torrent' }}">
+                {{ 'Bajar versión' if g.has_link else 'Encolar' }} ({{ g.count }})
+              </button>
+            </form>
+          </span>
         </summary>
         <div class="alt-group-body">
           {% for r in g.releases[:nrows] %}
